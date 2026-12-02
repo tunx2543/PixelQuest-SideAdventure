@@ -1,0 +1,148 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile linked to a Google/Gmail account.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "PlayerSave": {
+      "title": "PlayerSave",
+      "description": "Persistent RPG character progression, inventory, equipment, and quest state for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "mapId": {
+          "type": "string",
+          "enum": ["town", "greenfield", "ember", "frostpeak", "citadel"],
+          "maxLength": 24
+        },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "hp": { "type": "number" },
+        "maxHp": { "type": "number" },
+        "lv": { "type": "integer" },
+        "xp": { "type": "number" },
+        "coin": { "type": "number" },
+        "atk": { "type": "number" },
+        "def": { "type": "number" },
+        "potions": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "bossKills": { "type": "integer" },
+        "etcCollected": { "type": "integer" },
+        "questIndex": { "type": "integer" },
+        "questProgress": { "type": "integer" },
+        "inventory": {
+          "type": "array",
+          "description": "Bounded list of inventory item entries (max 40)."
+        },
+        "equipped": {
+          "type": "object",
+          "description": "Equipped item IDs per slot (weapon, armor, badge, ring)."
+        },
+        "starLevels": {
+          "type": "object",
+          "description": "Star Force enhancement levels keyed by item ID."
+        },
+        "dailyUnlockedDay": { "type": "integer" },
+        "dailyClaimedDays": {
+          "type": "array",
+          "description": "Claimed check-in day numbers (max 7)."
+        },
+        "eventClaimedIds": {
+          "type": "array",
+          "description": "Claimed event mission IDs (max 10)."
+        },
+        "unseenBagCount": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "mapId",
+        "x",
+        "y",
+        "hp",
+        "maxHp",
+        "lv",
+        "xp",
+        "coin",
+        "atk",
+        "def",
+        "potions",
+        "kills",
+        "bossKills",
+        "etcCollected",
+        "questIndex",
+        "questProgress",
+        "inventory",
+        "equipped",
+        "starLevels",
+        "dailyUnlockedDay",
+        "dailyClaimedDays",
+        "eventClaimedIds",
+        "unseenBagCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only Google/Gmail user profile metadata."
+    },
+    "/saves/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerSave" },
+      "description": "Owner-only persistent RPG save state."
+    }
+  }
+}

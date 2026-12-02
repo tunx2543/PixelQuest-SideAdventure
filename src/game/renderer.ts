@@ -10,6 +10,7 @@ import type {
   Platform,
   PlayerState,
   Portal,
+  RemotePlayer,
 } from './types';
 
 export interface RenderContext {
@@ -24,6 +25,11 @@ export interface RenderContext {
   heroSurface: HTMLCanvasElement | null;
   mapArtSurfaces: (HTMLCanvasElement | null)[];
   player: PlayerState;
+  remotePlayers: RemotePlayer[];
+  localPlayerName: string;
+  localIsGmail: boolean;
+  localIsGm: boolean;
+  localChatText: string;
   enemies: Enemy[];
   drops: Drop[];
   floatingTexts: FloatingText[];
@@ -1621,6 +1627,18 @@ function drawPlayer(rc: RenderContext): void {
     ctx.restore();
   }
 
+  // Exclusive GM/Dev Aura
+  if (rc.localIsGm) {
+    ctx.save();
+    ctx.globalAlpha = 0.42 + Math.sin(simTime * 5) * 0.12;
+    ctx.strokeStyle = '#ffd659';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(p.x + p.w / 2, p.y + p.h - 2, 26, 9, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Sword slash arc & Maple Power Strike wave
   if (rc.skill1Timer > 0) {
     const progress = 1 - rc.skill1Timer / 0.36;
@@ -1660,6 +1678,190 @@ function drawPlayer(rc: RenderContext): void {
   ctx.restore();
 }
 
+function drawPlayerNameTag(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  bottomY: number,
+  lv: number,
+  name: string,
+  isGmail: boolean,
+  isLocal: boolean,
+  isGm = false
+): void {
+  ctx.save();
+  const label = isGm ? `[GM] Lv.${lv} ${name}` : `Lv.${lv} ${name}`;
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  const dotSpace = 12;
+  const tw = Math.max(58, ctx.measureText(label).width + 16 + dotSpace);
+  const tagX = cx - tw / 2;
+  const tagY = bottomY + 5;
+
+  ctx.fillStyle = isGm
+    ? 'rgba(46, 20, 68, 0.94)'
+    : isLocal
+    ? 'rgba(18, 34, 60, 0.88)'
+    : 'rgba(14, 24, 42, 0.84)';
+  rrect(ctx, tagX, tagY, tw, 19, 6);
+  ctx.fill();
+  ctx.strokeStyle = isGm ? '#ffd659' : isLocal ? '#ffe278' : isGmail ? '#7de8ff' : '#738eb2';
+  ctx.lineWidth = isGm ? 1.6 : 1.2;
+  ctx.stroke();
+
+  // Online / Gmail / GM status dot
+  ctx.fillStyle = isGm ? '#ffd659' : isGmail ? '#4de88e' : '#94a3b8';
+  ctx.beginPath();
+  ctx.arc(tagX + 9, tagY + 9.5, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = isGm ? '#ffe685' : isLocal ? '#fff6bd' : '#eaf4ff';
+  ctx.textAlign = 'left';
+  ctx.fillText(label, tagX + 16, tagY + 13.5);
+  ctx.restore();
+}
+
+function drawSpeechBubble(ctx: CanvasRenderingContext2D, cx: number, topY: number, text: string): void {
+  if (!text) return;
+  ctx.save();
+  ctx.font = 'bold 11.5px system-ui, sans-serif';
+  const paddingX = 10;
+  const bw = Math.min(210, Math.max(48, ctx.measureText(text).width + paddingX * 2));
+  const bh = 24;
+  const bx = cx - bw / 2;
+  const by = topY - 34;
+
+  ctx.fillStyle = 'rgba(255, 252, 242, 0.96)';
+  rrect(ctx, bx, by, bw, bh, 8);
+  ctx.fill();
+  ctx.strokeStyle = '#2d4163';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Tail triangle
+  ctx.fillStyle = 'rgba(255, 252, 242, 0.96)';
+  ctx.beginPath();
+  ctx.moveTo(cx - 5, by + bh - 1);
+  ctx.lineTo(cx, by + bh + 6);
+  ctx.lineTo(cx + 5, by + bh - 1);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#182438';
+  ctx.textAlign = 'center';
+  const display = text.length > 28 ? `${text.slice(0, 27)}…` : text;
+  ctx.fillText(display, cx, by + 16);
+  ctx.restore();
+}
+
+function drawRemotePlayers(rc: RenderContext): void {
+  const { ctx, remotePlayers, heroSurface, simTime, map, showHudHints } = rc;
+  const w = 34;
+  const h = 54;
+
+  for (const rp of remotePlayers) {
+    if (rp.mapId !== map.id) continue;
+
+    ctx.save();
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(rp.x + w / 2, rp.y + h - 1, 15, 4.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    let frame = 0;
+    if (rp.attackTimer > 0) frame = 7;
+    else if (!rp.onGround && !rp.onLadder) frame = 4;
+    else if (Math.abs(rp.vx) > 0.5 || rp.onLadder) frame = (Math.floor(rp.walkDist / 26) % 2) + 2;
+    else frame = Math.floor(simTime * 2) % 2;
+
+    if (heroSurface) {
+      const sx = (frame % 4) * 96;
+      const sy = Math.floor(frame / 4) * 128;
+      ctx.save();
+      if (rp.face < 0) {
+        ctx.translate(2 * rp.x + 38, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(heroSurface, sx, sy, 96, 128, rp.x - 29, rp.y - 52, 96, 128);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#e8b98c';
+      ctx.fillRect(rp.x + 7, rp.y + 2, 21, 20);
+      ctx.fillStyle = '#68452e';
+      ctx.fillRect(rp.x + 5, rp.y, 25, 9);
+      ctx.fillStyle = '#3c7a89';
+      ctx.fillRect(rp.x + 6, rp.y + 21, 23, 24);
+      ctx.fillStyle = '#493d63';
+      ctx.fillRect(rp.x + 5, rp.y + 43, 10, 12);
+      ctx.fillRect(rp.x + 20, rp.y + 43, 10, 12);
+    }
+
+    if (rp.lv >= 6) {
+      ctx.fillStyle = '#9eb8d7';
+      ctx.fillRect(rp.x + 1, rp.y + 25, 9, 13);
+      ctx.fillRect(rp.x + 25, rp.y + 25, 9, 13);
+    }
+    if (rp.lv >= 11) {
+      ctx.fillStyle = '#55d9ef';
+      ctx.fillRect(rp.x + 2, rp.y + 24, 8, 15);
+      ctx.fillRect(rp.x + 25, rp.y + 24, 8, 15);
+    }
+    if (rp.lv >= 16) {
+      ctx.fillStyle = '#9b72db';
+      ctx.fillRect(rp.x + 1, rp.y + 23, 10, 17);
+      ctx.fillRect(rp.x + 24, rp.y + 23, 10, 17);
+    }
+
+    if (rp.blessingActive || rp.feverActive || rp.isGm) {
+      ctx.save();
+      ctx.globalAlpha = rp.isGm ? 0.38 : 0.25;
+      ctx.strokeStyle = rp.isGm ? '#ffd659' : rp.feverActive ? '#ff9f43' : '#ffe36e';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(rp.x + w / 2, rp.y + h - 4, rp.isGm ? 25 : 22, 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (rp.skill1Timer > 0) {
+      const progress = 1 - rp.skill1Timer / 0.36;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 0.85 - progress * 0.45);
+      const sx = rp.x + w / 2 + rp.face * (26 + progress * 72);
+      const sy = rp.y + 28;
+      ctx.strokeStyle = '#ffb536';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 42, rp.face > 0 ? -1.25 : 1.9, rp.face > 0 ? 1.25 : 4.38);
+      ctx.stroke();
+      ctx.restore();
+    } else if (rp.attackTimer > 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.78;
+      ctx.strokeStyle = '#9cf4ff';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.arc(
+        rp.x + (rp.face > 0 ? 48 : -14),
+        rp.y + 28,
+        34,
+        rp.face > 0 ? -1.15 : 2.0,
+        rp.face > 0 ? 1.15 : 4.25
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (showHudHints) {
+      drawPlayerNameTag(ctx, rp.x + w / 2, rp.y + h, rp.lv, rp.name, rp.isGmail, false, rp.isGm);
+      if (rp.chatText && rp.chatTimer > 0) {
+        drawSpeechBubble(ctx, rp.x + w / 2, rp.y, rp.chatText);
+      }
+    }
+
+    ctx.restore();
+  }
+}
+
 export function renderFrame(rc: RenderContext): void {
   const { ctx, viewW, viewH, map, cam, shakeX, shakeY, player } = rc;
   const yOff = getViewportYOffset(viewH);
@@ -1677,7 +1879,23 @@ export function renderFrame(rc: RenderContext): void {
   drawNpcs(ctx, map.npcs, rc.nearNpc, rc.questReady, rc.simTime, rc.showHudHints);
   drawDrops(ctx, rc.drops, rc.simTime);
   drawEnemies(ctx, rc.enemies, rc.simTime);
+  drawRemotePlayers(rc);
   drawPlayer(rc);
+  if (rc.showHudHints) {
+    drawPlayerNameTag(
+      ctx,
+      player.x + player.w / 2,
+      player.y + player.h,
+      player.lv,
+      rc.localPlayerName,
+      rc.localIsGmail,
+      true,
+      rc.localIsGm
+    );
+    if (rc.localChatText) {
+      drawSpeechBubble(ctx, player.x + player.w / 2, player.y, rc.localChatText);
+    }
+  }
 
   // World particles & damage numbers
   for (const pt of rc.particles) {

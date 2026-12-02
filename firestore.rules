@@ -1,0 +1,183 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Primitive Helpers ===
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isGmDev() {
+      return isEmailVerified()
+        && request.auth.token.email == 'ffsmilepay53@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // === Validation Blueprints ===
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 40
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 120
+        && data.email == request.auth.token.email
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEquippedMap(eq) {
+      return eq is map
+        && eq.keys().hasAll(['weapon', 'armor', 'badge', 'ring'])
+        && eq.keys().hasOnly(['weapon', 'armor', 'badge', 'ring'])
+        && (eq.weapon == null || (eq.weapon is string && eq.weapon.size() <= 40))
+        && (eq.armor == null || (eq.armor is string && eq.armor.size() <= 40))
+        && (eq.badge == null || (eq.badge is string && eq.badge.size() <= 40))
+        && (eq.ring == null || (eq.ring is string && eq.ring.size() <= 40));
+    }
+
+    function isValidPlayerSave(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'mapId', 'x', 'y', 'hp', 'maxHp', 'lv', 'xp', 'coin',
+          'atk', 'def', 'potions', 'kills', 'bossKills', 'etcCollected', 'questIndex',
+          'questProgress', 'inventory', 'equipped', 'starLevels', 'dailyUnlockedDay',
+          'dailyClaimedDays', 'eventClaimedIds', 'unseenBagCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'mapId', 'x', 'y', 'hp', 'maxHp', 'lv', 'xp', 'coin',
+          'atk', 'def', 'potions', 'kills', 'bossKills', 'etcCollected', 'questIndex',
+          'questProgress', 'inventory', 'equipped', 'starLevels', 'dailyUnlockedDay',
+          'dailyClaimedDays', 'eventClaimedIds', 'unseenBagCount', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 40
+        && data.mapId is string
+        && data.mapId.size() <= 24
+        && data.mapId in ['town', 'greenfield', 'ember', 'frostpeak', 'citadel']
+        && (data.x is int || data.x is float)
+        && data.x >= 0 && data.x <= 5000
+        && (data.y is int || data.y is float)
+        && data.y >= -200 && data.y <= 1200
+        && (data.hp is int || data.hp is float)
+        && data.hp >= 0 && data.hp <= 100000
+        && (data.maxHp is int || data.maxHp is float)
+        && data.maxHp >= 1 && data.maxHp <= 100000
+        && data.lv is int && data.lv >= 1 && data.lv <= 999
+        && (data.xp is int || data.xp is float)
+        && data.xp >= 0 && data.xp <= 10000000
+        && (data.coin is int || data.coin is float)
+        && data.coin >= 0 && data.coin <= 100000000
+        && (data.atk is int || data.atk is float)
+        && data.atk >= 1 && data.atk <= 100000
+        && (data.def is int || data.def is float)
+        && data.def >= 0 && data.def <= 100000
+        && data.potions is int && data.potions >= 0 && data.potions <= 9999
+        && data.kills is int && data.kills >= 0 && data.kills <= 10000000
+        && data.bossKills is int && data.bossKills >= 0 && data.bossKills <= 1000000
+        && data.etcCollected is int && data.etcCollected >= 0 && data.etcCollected <= 10000000
+        && data.questIndex is int && data.questIndex >= 0 && data.questIndex <= 50
+        && data.questProgress is int && data.questProgress >= 0 && data.questProgress <= 1000
+        && data.inventory is list
+        && data.inventory.size() <= 40
+        && (data.inventory.size() == 0 || (
+          data.inventory[0] is map
+          && data.inventory[0].keys().hasAll(['itemId', 'qty'])
+          && data.inventory[0].keys().hasOnly(['itemId', 'qty'])
+          && data.inventory[0].itemId is string
+          && data.inventory[0].itemId.size() <= 40
+          && data.inventory[0].qty is int
+          && data.inventory[0].qty >= 1
+        ))
+        && isValidEquippedMap(data.equipped)
+        && data.starLevels is map
+        && data.starLevels.size() <= 40
+        && data.dailyUnlockedDay is int && data.dailyUnlockedDay >= 1 && data.dailyUnlockedDay <= 7
+        && data.dailyClaimedDays is list
+        && data.dailyClaimedDays.size() <= 7
+        && (data.dailyClaimedDays.size() == 0 || data.dailyClaimedDays[0] is int)
+        && data.eventClaimedIds is list
+        && data.eventClaimedIds.size() <= 10
+        && (data.eventClaimedIds.size() == 0 || (data.eventClaimedIds[0] is string && data.eventClaimedIds[0].size() <= 40))
+        && data.unseenBagCount is int && data.unseenBagCount >= 0 && data.unseenBagCount <= 9999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // === Collection Rules ===
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isGmDev();
+      allow list: if isGmDev();
+      allow create: if isOwner(userId)
+        && isEmailVerified()
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isEmailVerified()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /saves/{userId} {
+      allow get: if isOwner(userId) || isGmDev();
+      allow list: if isGmDev();
+      allow create: if isOwner(userId)
+        && isEmailVerified()
+        && isValidPlayerSave(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isEmailVerified()
+        && isValidPlayerSave(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'mapId', 'x', 'y', 'hp', 'maxHp', 'lv', 'xp', 'coin',
+          'atk', 'def', 'potions', 'kills', 'bossKills', 'etcCollected', 'questIndex',
+          'questProgress', 'inventory', 'equipped', 'starLevels', 'dailyUnlockedDay',
+          'dailyClaimedDays', 'eventClaimedIds', 'unseenBagCount', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}

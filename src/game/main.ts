@@ -39,18 +39,37 @@ import {
   syncPotionCount,
   unequipSlot,
 } from './systems';
+import {
+  getAuthIdToken,
+  loadCloudPlayerSave,
+  saveCloudPlayerSave,
+  signInWithGoogle,
+  signOutGoogle,
+  subscribeAuth,
+} from './firebase';
+import {
+  filterPlayersInMap,
+  isGmDevEmail,
+  sanitizeDisplayName,
+  stepRemotePlayers,
+} from './multiplayer';
+import { MultiplayerClient } from './net';
 import type {
+  AuthUserSummary,
+  ChatMessage,
   Drop,
   Enemy,
   EquipSlot,
   FloatingText,
   GamePhase,
+  GmRosterEntry,
   ItemCategory,
   MapId,
   NpcDef,
   Particle,
   PlayerState,
   Portal,
+  RemotePlayerWire,
   SpawnPoint,
 } from './types';
 
@@ -63,9 +82,37 @@ declare global {
   }
 }
 
-type MapleWindowId = 'event' | 'bag' | 'equip' | 'quest' | 'world';
+type MapleWindowId = 'event' | 'bag' | 'equip' | 'quest' | 'world' | 'online' | 'gm';
 
 const SAVE_KEY = 'pq-realm-save-v2';
+const GUEST_NAME_KEY = 'pq-guest-name';
+
+function getOrCreateGuestName(): string {
+  try {
+    const existing = sessionStorage.getItem(GUEST_NAME_KEY);
+    if (existing) return sanitizeDisplayName(existing);
+    const num = Math.floor(100 + Math.random() * 900);
+    const created = `นักผจญภัย#${num}`;
+    sessionStorage.setItem(GUEST_NAME_KEY, created);
+    return created;
+  } catch {
+    return 'นักผจญภัย';
+  }
+}
+
+const guestName = getOrCreateGuestName();
+let currentAuthUser: AuthUserSummary | null = null;
+let authBusy = false;
+let cloudSaveDebounce: number | undefined;
+let localChatText = '';
+let localChatTimer = 0;
+let gmBannerTimer: number | undefined;
+let gmRoster: GmRosterEntry[] = [];
+const chatHistory: ChatMessage[] = [];
+
+function isCurrentUserGm(): boolean {
+  return Boolean(currentAuthUser && isGmDevEmail(currentAuthUser.email, currentAuthUser.emailVerified));
+}
 
 function loadSavedPlayer(): Partial<PlayerState> {
   try {
@@ -147,6 +194,19 @@ if (typeof saved.hp !== 'number') {
   player.hp = computeEffectiveStats(player).maxHp;
 }
 
+function getCurrentPlayerName(): string {
+  return currentAuthUser ? currentAuthUser.displayName : guestName;
+}
+
+function flushCloudSave(): void {
+  if (!currentAuthUser || !currentAuthUser.emailVerified) return;
+  const uid = currentAuthUser.uid;
+  const displayName = currentAuthUser.displayName;
+  void saveCloudPlayerSave(uid, displayName, player).catch((err) => {
+    console.warn('Cloud save failed:', err);
+  });
+}
+
 function savePlayer(): void {
   try {
     localStorage.setItem(
@@ -179,6 +239,13 @@ function savePlayer(): void {
     );
   } catch {
     // ignore storage errors
+  }
+  if (currentAuthUser && currentAuthUser.emailVerified) {
+    if (cloudSaveDebounce !== undefined) window.clearTimeout(cloudSaveDebounce);
+    cloudSaveDebounce = window.setTimeout(() => {
+      cloudSaveDebounce = undefined;
+      flushCloudSave();
+    }, 1800);
   }
 }
 
@@ -392,12 +459,128 @@ const bagModal = document.getElementById('bagModal') as HTMLElement;
 const equipModal = document.getElementById('equipModal') as HTMLElement;
 const questModal = document.getElementById('questModal') as HTMLElement;
 const worldModal = document.getElementById('worldModal') as HTMLElement;
+const onlineModal = document.getElementById('onlineModal') as HTMLElement;
+const gmModal = document.getElementById('gmModal') as HTMLElement;
 
 const interactBtn = document.getElementById('interactBtn') as HTMLButtonElement;
 const interactLabel = document.getElementById('interactLabel') as HTMLElement;
 const townBtn = document.getElementById('townBtn') as HTMLButtonElement;
 const muteBtn = document.getElementById('muteBtn') as HTMLButtonElement;
 const pauseBtn = document.getElementById('pauseBtn') as HTMLButtonElement;
+
+function buildLocalWireState(): RemotePlayerWire {
+  return {
+    id: net.getSelfId() || 'local',
+    uid: currentAuthUser?.uid || null,
+    name: getCurrentPlayerName(),
+    isGmail: Boolean(currentAuthUser),
+    isGm: isCurrentUserGm(),
+    mapId: player.mapId,
+    x: player.x,
+    y: player.y,
+    vx: player.vx,
+    vy: player.vy,
+    face: player.face,
+    lv: player.lv,
+    cls: getAdventurerClass(player.lv),
+    onGround: player.onGround,
+    onLadder: player.onLadder,
+    walkDist: player.walkDist,
+    attacking: attackTimer > 0,
+    skill1: skill1Timer > 0,
+    blessingActive: player.blessingTimer > 0,
+    feverActive: player.feverTimer > 0,
+  };
+}
+
+function showGmBanner(senderName: string, text: string): void {
+  const el = document.getElementById('gmBanner');
+  if (!el) return;
+  el.textContent = `[GM ประกาศ · ${senderName}] ${text}`;
+  el.style.display = 'block';
+  if (gmBannerTimer !== undefined) window.clearTimeout(gmBannerTimer);
+  gmBannerTimer = window.setTimeout(() => {
+    el.style.display = 'none';
+  }, 6000);
+}
+
+const net = new MultiplayerClient({
+  onStatusChange: () => {
+    syncOnlineBadges();
+    if (activeWin === 'online') renderOnlineModal();
+  },
+  onMapCounts: () => {
+    syncOnlineBadges();
+    if (activeWin === 'online') renderOnlineModal();
+  },
+  onChat: (msg) => {
+    chatHistory.push(msg);
+    if (chatHistory.length > 40) chatHistory.shift();
+    if (msg.senderId === net.getSelfId()) {
+      localChatText = msg.text;
+      localChatTimer = 4.8;
+    }
+    if (activeWin === 'online') renderOnlineModal();
+  },
+  onGmAnnounce: (announce) => {
+    showGmBanner(announce.name, announce.text);
+    chatHistory.push({
+      id: announce.id,
+      senderId: announce.senderId,
+      name: `[GM ประกาศ] ${announce.name}`,
+      isGmail: true,
+      isGm: true,
+      mapId: player.mapId,
+      text: announce.text,
+      timestamp: announce.timestamp,
+    });
+    if (chatHistory.length > 40) chatHistory.shift();
+    if (activeWin === 'online') renderOnlineModal();
+  },
+  onGmRoster: (players) => {
+    gmRoster = players;
+    if (activeWin === 'gm' && isCurrentUserGm()) renderGmModal();
+  },
+  onGmStatus: () => {
+    syncOnlineBadges();
+    if (activeWin === 'gm' && isCurrentUserGm()) renderGmModal();
+  },
+});
+
+function syncOnlineBadges(): void {
+  const isGm = isCurrentUserGm();
+  const inThisMap = (net.mapCounts[player.mapId] ?? 0) || (net.connected ? 1 : 0);
+  const total = net.totalOnline || (net.connected ? 1 : 0);
+  document.body.dataset.onlineConnected = String(net.connected);
+  document.body.dataset.onlineCount = String(total);
+  document.body.dataset.mapOnlineCount = String(inThisMap);
+  document.body.dataset.authStatus = currentAuthUser ? 'gmail' : 'guest';
+  document.body.dataset.isGm = String(isGm);
+
+  const dockGmBtn = document.getElementById('dockGmBtn');
+  if (dockGmBtn) {
+    dockGmBtn.style.display = isGm ? 'flex' : 'none';
+  }
+  if (!isGm && activeWin === 'gm') {
+    closeAllMapleWindows();
+  }
+
+  const countText = document.getElementById('onlineCountText');
+  if (countText) {
+    countText.textContent = net.connected ? `แมพนี้ ${inThisMap} · ออนไลน์ ${total}` : 'กำลังเชื่อมต่อ...';
+  }
+  const dot = document.getElementById('onlineDot');
+  if (dot) dot.classList.toggle('offline', !net.connected);
+
+  const titleLabel = document.getElementById('titleOnlineLabel');
+  if (titleLabel) {
+    titleLabel.textContent = net.connected
+      ? `ออนไลน์ตอนนี้: ${total} คน (เซิร์ฟเวอร์พร้อม)`
+      : 'กำลังเชื่อมต่อเซิร์ฟเวอร์ออนไลน์...';
+  }
+  const titleDot = document.getElementById('titleOnlineDot');
+  if (titleDot) titleDot.classList.toggle('offline', !net.connected);
+}
 
 function toast(msg: string): void {
   const el = document.getElementById('toast')!;
@@ -431,10 +614,16 @@ function closeAllMapleWindows(): void {
   equipModal.style.display = 'none';
   questModal.style.display = 'none';
   worldModal.style.display = 'none';
+  onlineModal.style.display = 'none';
+  gmModal.style.display = 'none';
 }
 
 function openMapleWindow(id: MapleWindowId): void {
   if (phase !== 'playing') return;
+  if (id === 'gm' && !isCurrentUserGm()) {
+    toast('สิทธิ์นี้สำหรับ GM/Dev (ffsmilepay53@gmail.com) เท่านั้น');
+    return;
+  }
   if (activeWin === id) {
     closeAllMapleWindows();
     return;
@@ -463,6 +652,13 @@ function openMapleWindow(id: MapleWindowId): void {
   } else if (id === 'world') {
     renderWorldModal();
     worldModal.style.display = 'flex';
+  } else if (id === 'online') {
+    renderOnlineModal();
+    onlineModal.style.display = 'flex';
+  } else if (id === 'gm') {
+    net.requestGmRoster();
+    renderGmModal();
+    gmModal.style.display = 'flex';
   }
 }
 
@@ -498,6 +694,8 @@ function enterMap(targetMapId: MapId, targetPortalId?: string): void {
   sound.portal();
   spawnParticles(player.x + player.w / 2, player.y + player.h / 2, 16, '#80f3ff', 150, 120);
   toast(`เดินทางสู่ ${targetMap.name} (${targetMap.thaiName})`);
+  net.sendState(buildLocalWireState(), true);
+  syncOnlineBadges();
   syncHud(true);
   savePlayer();
 }
@@ -1009,22 +1207,469 @@ function renderQuestModal(): void {
   body.appendChild(btn);
 }
 
+function createGoogleIconSvg(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', '18');
+  svg.setAttribute('height', '18');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const paths = [
+    { fill: '#4285F4', d: 'M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5c-.3 1.5-1.1 2.7-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7z' },
+    { fill: '#34A853', d: 'M12 24c3.2 0 6-1.1 8-3l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.8-5H1.2v3.1C3.2 21.3 7.3 24 12 24z' },
+    { fill: '#FBBC05', d: 'M5.2 14.2c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.7H1.2C.4 8.3 0 10.1 0 12s.4 3.7 1.2 5.3l4-3.1z' },
+    { fill: '#EA4335', d: 'M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C17.9 1.2 15.2 0 12 0 7.3 0 3.2 2.7 1.2 6.7l4 3.1c1-2.9 3.7-5 6.8-5z' },
+  ];
+  for (const p of paths) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('fill', p.fill);
+    path.setAttribute('d', p.d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+async function handleGoogleLoginClick(): Promise<void> {
+  if (authBusy) return;
+  authBusy = true;
+  renderAuthContainers();
+  try {
+    const user = await signInWithGoogle();
+    toast(`ยินดีต้อนรับ ${user.displayName} (${user.email})`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (!msg.includes('popup-closed-by-user') && !msg.includes('cancelled-popup-request')) {
+      toast('ไม่สามารถเข้าสู่ระบบด้วย Gmail ได้ กรุณาลองใหม่');
+    }
+  } finally {
+    authBusy = false;
+    renderAuthContainers();
+  }
+}
+
+async function handleGoogleLogoutClick(): Promise<void> {
+  if (authBusy) return;
+  authBusy = true;
+  flushCloudSave();
+  try {
+    await signOutGoogle();
+    toast('ออกจากระบบแล้ว (เล่นต่อในโหมดผู้เยี่ยมชมได้)');
+  } catch {
+    toast('ออกจากระบบไม่สำเร็จ');
+  } finally {
+    authBusy = false;
+    renderAuthContainers();
+  }
+}
+
+function populateAuthContainer(container: HTMLElement, compact: boolean): void {
+  container.innerHTML = '';
+  if (currentAuthUser) {
+    const row = document.createElement('div');
+    row.className = 'auth-user-row';
+
+    const info = document.createElement('div');
+    info.className = 'auth-user-info';
+
+    if (currentAuthUser.photoURL) {
+      const img = document.createElement('img');
+      img.className = 'auth-avatar';
+      img.src = currentAuthUser.photoURL;
+      img.alt = currentAuthUser.displayName;
+      img.referrerPolicy = 'no-referrer';
+      info.appendChild(img);
+    } else {
+      const badge = document.createElement('div');
+      badge.className = 'auth-avatar';
+      badge.textContent = currentAuthUser.displayName.charAt(0).toUpperCase();
+      info.appendChild(badge);
+    }
+
+    const textWrap = document.createElement('div');
+    textWrap.style.minWidth = '0';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'auth-name';
+    nameEl.textContent = currentAuthUser.displayName;
+    if (currentAuthUser.isGm) {
+      const gmTag = document.createElement('span');
+      gmTag.className = 'gm-pill';
+      gmTag.style.marginLeft = '6px';
+      gmTag.textContent = 'GM/DEV';
+      nameEl.appendChild(gmTag);
+    }
+    const emailEl = document.createElement('div');
+    emailEl.className = 'auth-email';
+    emailEl.textContent = compact
+      ? `Gmail: ${currentAuthUser.email}`
+      : `${currentAuthUser.email} • ${currentAuthUser.isGm ? 'สิทธิ์ GM/Dev ยืนยันแล้ว' : 'ซิงค์คลาวด์แล้ว'}`;
+    textWrap.append(nameEl, emailEl);
+    info.appendChild(textWrap);
+
+    const outBtn = document.createElement('button');
+    outBtn.type = 'button';
+    outBtn.className = 'upgrade';
+    outBtn.textContent = 'ออกจากระบบ';
+    outBtn.disabled = authBusy;
+    outBtn.onclick = () => void handleGoogleLogoutClick();
+
+    row.append(info, outBtn);
+    container.appendChild(row);
+  } else {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'google-btn';
+    btn.id = compact ? 'onlineGoogleLoginBtn' : 'googleLoginBtn';
+    btn.setAttribute('data-testid', compact ? 'online-google-login-btn' : 'google-login-btn');
+    btn.disabled = authBusy;
+    btn.appendChild(createGoogleIconSvg());
+    const span = document.createElement('span');
+    span.textContent = authBusy
+      ? 'กำลังเชื่อมต่อบัญชี Gmail...'
+      : compact
+      ? 'เข้าสู่ระบบด้วย Gmail เพื่อเซฟตัวละคร'
+      : 'เข้าสู่ระบบด้วย Gmail (Google)';
+    btn.appendChild(span);
+    btn.onclick = () => void handleGoogleLoginClick();
+    container.appendChild(btn);
+  }
+}
+
+function renderAuthContainers(): void {
+  const titleAuth = document.getElementById('titleAuthContent');
+  if (titleAuth) populateAuthContainer(titleAuth, false);
+  const onlineBar = document.getElementById('onlineAccountBar');
+  if (onlineBar) populateAuthContainer(onlineBar, true);
+  const startBtn = document.getElementById('startAdventureBtn');
+  if (startBtn) {
+    startBtn.textContent = currentAuthUser
+      ? currentAuthUser.isGm
+        ? 'เริ่มผจญภัยออนไลน์ [GM/Dev]'
+        : 'เริ่มผจญภัยออนไลน์'
+      : 'เริ่มผจญภัย (โหมดผู้เยี่ยมชม)';
+  }
+}
+
+function renderOnlineModal(): void {
+  const bar = document.getElementById('onlineAccountBar');
+  if (bar) populateAuthContainer(bar, true);
+
+  const map = MAPS[player.mapId];
+  const peersInMap = filterPlayersInMap(net.remotePlayers.values(), player.mapId, net.getSelfId() || undefined);
+  const titleEl = document.getElementById('onlineMapListTitle');
+  if (titleEl) {
+    titleEl.textContent = `ผู้เล่นใน ${map.name} (${peersInMap.length + 1} คน)`;
+  }
+
+  const listEl = document.getElementById('onlinePlayerList');
+  if (listEl) {
+    listEl.innerHTML = '';
+
+    const selfRow = document.createElement('div');
+    selfRow.className = 'online-player-row';
+    selfRow.style.border = isCurrentUserGm() ? '1px solid #ffd659' : '1px solid #ffe285';
+    const selfLeft = document.createElement('span');
+    selfLeft.textContent = `${isCurrentUserGm() ? '[GM] ' : '★ '}${getCurrentPlayerName()} (คุณ)`;
+    selfLeft.style.color = '#ffe594';
+    selfLeft.style.fontWeight = '800';
+    const selfRight = document.createElement('span');
+    selfRight.textContent = `Lv.${player.lv}`;
+    selfRight.style.color = '#9be8ff';
+    selfRow.append(selfLeft, selfRight);
+    listEl.appendChild(selfRow);
+
+    if (peersInMap.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.fontSize = '11px';
+      empty.style.color = '#9eb8d8';
+      empty.style.padding = '6px 4px';
+      empty.textContent = 'ยังไม่มีผู้เล่นคนอื่นในแมพนี้ ชวนเพื่อนเข้าลิงก์เดียวกันเพื่อเจอกันในแมพได้เลย!';
+      listEl.appendChild(empty);
+    } else {
+      for (const rp of peersInMap) {
+        const row = document.createElement('div');
+        row.className = 'online-player-row';
+        if (rp.isGm) row.style.border = '1px solid rgba(255, 214, 89, 0.7)';
+        const left = document.createElement('span');
+        left.textContent = `${rp.isGm ? '[GM] ' : rp.isGmail ? '● ' : ''}${rp.name}`;
+        left.style.color = rp.isGm ? '#ffd659' : rp.isGmail ? '#7de8ff' : '#e6f1ff';
+        left.style.fontWeight = '700';
+        const right = document.createElement('span');
+        right.textContent = `Lv.${rp.lv} · ${rp.cls}`;
+        right.style.color = '#a8cbe8';
+        right.style.fontSize = '10.5px';
+        row.append(left, right);
+        listEl.appendChild(row);
+      }
+    }
+
+    const otherMapsWrap = document.createElement('div');
+    otherMapsWrap.style.marginTop = '6px';
+    otherMapsWrap.style.paddingTop = '6px';
+    otherMapsWrap.style.borderTop = '1px dashed rgba(130, 160, 200, 0.25)';
+    otherMapsWrap.style.fontSize = '10.5px';
+    otherMapsWrap.style.color = '#a8c6e8';
+    const summary = MAP_ORDER.map((id) => `${MAPS[id].name}: ${net.mapCounts[id] ?? 0}`).join(' · ');
+    otherMapsWrap.textContent = `ทั้งโลก (${net.totalOnline}): ${summary}`;
+    listEl.appendChild(otherMapsWrap);
+  }
+
+  const chatBox = document.getElementById('chatMessages');
+  if (chatBox) {
+    chatBox.innerHTML = '';
+    if (chatHistory.length === 0) {
+      const emptyChat = document.createElement('div');
+      emptyChat.style.color = '#86a2c4';
+      emptyChat.style.fontSize = '11.5px';
+      emptyChat.textContent = 'ยังไม่มีข้อความในแมพนี้ พิมพ์ทักทายเพื่อนด้านล่างได้เลย!';
+      chatBox.appendChild(emptyChat);
+    } else {
+      for (const c of chatHistory) {
+        const line = document.createElement('div');
+        line.className = 'chat-msg';
+        const who = document.createElement('b');
+        who.textContent = `${c.isGm && !c.name.startsWith('[GM') ? '[GM] ' : ''}${c.name}: `;
+        if (c.isGm) who.style.color = '#ffd659';
+        const body = document.createElement('span');
+        body.textContent = c.text;
+        line.append(who, body);
+        chatBox.appendChild(line);
+      }
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+  }
+}
+
+function renderGmModal(): void {
+  if (!isCurrentUserGm()) return;
+  const body = document.getElementById('gmBody');
+  if (!body) return;
+  body.innerHTML = '';
+
+  // 1. Warp All Maps (GM Bypass)
+  const warpSec = document.createElement('div');
+  warpSec.className = 'gm-section';
+  const warpTitle = document.createElement('div');
+  warpTitle.className = 'gm-section-title';
+  warpTitle.textContent = 'วาร์ปอิสระทุกแมพ (GM Bypass)';
+  const warpGrid = document.createElement('div');
+  warpGrid.className = 'gm-btn-grid';
+  for (const id of MAP_ORDER) {
+    const m = MAPS[id];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = player.mapId === id ? 'upgrade primary' : 'upgrade';
+    btn.textContent = `${m.name} (${net.mapCounts[id] ?? 0})`;
+    btn.onclick = () => {
+      closeAllMapleWindows();
+      if (player.mapId !== id) enterMap(id);
+    };
+    warpGrid.appendChild(btn);
+  }
+  warpSec.append(warpTitle, warpGrid);
+  body.appendChild(warpSec);
+
+  // 2. Character & Dev Tools
+  const toolSec = document.createElement('div');
+  toolSec.className = 'gm-section';
+  const toolTitle = document.createElement('div');
+  toolTitle.className = 'gm-section-title';
+  toolTitle.textContent = 'คำสั่งผู้พัฒนา (Dev / QA Tools)';
+  const toolGrid = document.createElement('div');
+  toolGrid.className = 'gm-btn-grid';
+
+  const makeToolBtn = (label: string, onClick: () => void, primary = false) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = primary ? 'upgrade primary' : 'upgrade';
+    b.textContent = label;
+    b.onclick = onClick;
+    toolGrid.appendChild(b);
+  };
+
+  const grantLevels = (delta: number) => {
+    for (let i = 0; i < delta; i++) {
+      player.lv = Math.min(999, player.lv + 1);
+      player.atk += 2;
+      player.maxHp += 14;
+    }
+    const stats = computeEffectiveStats(player);
+    player.hp = stats.maxHp;
+    sound.levelUp();
+    toast(`GM: ตั้งเลเวลเป็น Lv.${player.lv}`);
+    net.sendState(buildLocalWireState(), true);
+    syncHud(true);
+    savePlayer();
+  };
+
+  makeToolBtn('+1 Level', () => grantLevels(1), true);
+  makeToolBtn('+10 Level', () => grantLevels(10));
+  makeToolBtn('+1,000 Meso', () => {
+    player.coin += 1000;
+    sound.pickup(true);
+    toast('GM: เพิ่ม +1,000 Meso');
+    syncHud(true);
+    savePlayer();
+  });
+  makeToolBtn('+10,000 Meso', () => {
+    player.coin += 10000;
+    sound.pickup(true);
+    toast('GM: เพิ่ม +10,000 Meso');
+    syncHud(true);
+    savePlayer();
+  });
+  makeToolBtn('ฟื้นฟู HP เต็ม', () => {
+    player.hp = computeEffectiveStats(player).maxHp;
+    sound.pickup(true);
+    toast('GM: ฟื้นฟู HP เต็มแล้ว');
+    syncHud(true);
+    savePlayer();
+  });
+  makeToolBtn('รีเซ็ตคูลดาวน์', () => {
+    player.skill1Cooldown = 0;
+    player.skill2Cooldown = 0;
+    player.feverCooldown = 0;
+    toast('GM: รีเซ็ตคูลดาวน์ทั้งหมด');
+    syncHud(true);
+  });
+  makeToolBtn('ตีบวก +10★ ทั้งตัว', () => {
+    const slots: EquipSlot[] = ['weapon', 'armor', 'badge', 'ring'];
+    for (const s of slots) {
+      const itemId = player.equipped[s];
+      if (itemId) player.starLevels[itemId] = 10;
+    }
+    sound.levelUp();
+    toast('GM: อุปกรณ์ที่สวมใส่ตีบวก +10★ แล้ว');
+    syncHud(true);
+    savePlayer();
+  });
+  makeToolBtn('ปลดเช็คชื่อ 7 วัน', () => {
+    player.dailyUnlockedDay = 7;
+    toast('GM: ปลดล็อกรางวัลเช็คชื่อครบ 7 วัน');
+    syncHud(true);
+    savePlayer();
+  });
+
+  toolSec.append(toolTitle, toolGrid);
+  body.appendChild(toolSec);
+
+  // 3. Item Spawner
+  const spawnSec = document.createElement('div');
+  spawnSec.className = 'gm-section';
+  const spawnTitle = document.createElement('div');
+  spawnTitle.className = 'gm-section-title';
+  spawnTitle.textContent = 'เสกไอเทมเข้ากระเป๋า (Item Spawner)';
+  const spawnRow = document.createElement('div');
+  spawnRow.className = 'chat-form';
+  const select = document.createElement('select');
+  select.className = 'chat-input';
+  for (const item of Object.values(ITEMS)) {
+    const opt = document.createElement('option');
+    opt.value = item.id;
+    opt.textContent = `${item.name} [${item.rarity}]`;
+    select.appendChild(opt);
+  }
+  const spawnBtn = document.createElement('button');
+  spawnBtn.type = 'button';
+  spawnBtn.className = 'upgrade primary';
+  spawnBtn.textContent = 'เสกไอเทม';
+  spawnBtn.onclick = () => {
+    const itemId = select.value;
+    if (ITEMS[itemId]) {
+      addItemToInventory(player, itemId, 1, true);
+      sound.pickup(true);
+      toast(`GM: เสก ${ITEMS[itemId].name} เข้ากระเป๋าแล้ว`);
+      syncHud(true);
+      savePlayer();
+    }
+  };
+  spawnRow.append(select, spawnBtn);
+  spawnSec.append(spawnTitle, spawnRow);
+  body.appendChild(spawnSec);
+
+  // 4. Server-wide Announcement
+  const annSec = document.createElement('div');
+  annSec.className = 'gm-section';
+  const annTitle = document.createElement('div');
+  annTitle.className = 'gm-section-title';
+  annTitle.textContent = 'ประกาศ GM ทั่วทั้งเซิร์ฟเวอร์ (ทุกแมพ)';
+  const annForm = document.createElement('form');
+  annForm.className = 'chat-form';
+  const annInput = document.createElement('input');
+  annInput.type = 'text';
+  annInput.maxLength = 120;
+  annInput.className = 'chat-input';
+  annInput.placeholder = 'พิมพ์ประกาศถึงผู้เล่นทุกคน...';
+  const annBtn = document.createElement('button');
+  annBtn.type = 'submit';
+  annBtn.className = 'upgrade primary';
+  annBtn.textContent = 'ประกาศ';
+  annForm.onsubmit = (ev) => {
+    ev.preventDefault();
+    if (net.sendGmAnnounce(annInput.value)) {
+      annInput.value = '';
+      toast('ส่งประกาศ GM ทั่วเซิร์ฟเวอร์แล้ว');
+    }
+  };
+  annForm.append(annInput, annBtn);
+  annSec.append(annTitle, annForm);
+  body.appendChild(annSec);
+
+  // 5. Server Live Roster
+  const rosSec = document.createElement('div');
+  rosSec.className = 'gm-section';
+  const rosHead = document.createElement('div');
+  rosHead.style.display = 'flex';
+  rosHead.style.justifyContent = 'space-between';
+  rosHead.style.alignItems = 'center';
+  const rosTitle = document.createElement('div');
+  rosTitle.className = 'gm-section-title';
+  rosTitle.textContent = `ผู้เล่นออนไลน์ทั้งเซิร์ฟเวอร์ (${gmRoster.length || net.totalOnline} คน)`;
+  const refBtn = document.createElement('button');
+  refBtn.type = 'button';
+  refBtn.className = 'upgrade';
+  refBtn.style.padding = '3px 8px';
+  refBtn.style.fontSize = '11px';
+  refBtn.textContent = 'รีเฟรช';
+  refBtn.onclick = () => net.requestGmRoster();
+  rosHead.append(rosTitle, refBtn);
+
+  const rosList = document.createElement('div');
+  rosList.className = 'online-list-box';
+  rosList.style.maxHeight = '140px';
+  for (const r of gmRoster) {
+    const row = document.createElement('div');
+    row.className = 'online-player-row';
+    const left = document.createElement('span');
+    left.textContent = `${r.isGm ? '[GM] ' : ''}${r.name}`;
+    left.style.color = r.isGm ? '#ffd659' : '#e6f1ff';
+    const right = document.createElement('span');
+    right.textContent = `${MAPS[r.mapId]?.name || r.mapId} · Lv.${r.lv}`;
+    right.style.color = '#9be8ff';
+    row.append(left, right);
+    rosList.appendChild(row);
+  }
+  rosSec.append(rosHead, rosList);
+  body.appendChild(rosSec);
+}
+
 function renderWorldModal(): void {
   const grid = document.getElementById('worldGrid')!;
   grid.innerHTML = '';
+  const gmBypass = isCurrentUserGm();
   MAP_ORDER.forEach((id) => {
     const m = MAPS[id];
-    const unlocked = player.lv >= m.reqLv;
+    const unlocked = gmBypass || player.lv >= m.reqLv;
     const isCurrent = player.mapId === id;
+    const countInMap = net.mapCounts[id] ?? 0;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `map-node${isCurrent ? ' current' : ''}`;
     btn.disabled = !unlocked;
     btn.innerHTML = `
-      <b>${m.name} (${m.range})</b>
+      <b>${m.name} (${m.range}) · ${countInMap} คน</b>
       <span>${m.thaiName} — ${m.desc}</span>
       <span style="color:${isCurrent ? '#7dffb2' : unlocked ? '#ffe285' : '#ff8a9c'};font-weight:800">
-        ${isCurrent ? 'กำลังอยู่ที่นี่' : unlocked ? 'คลิกเพื่อวาร์ปทันที' : `ต้องการ Lv.${m.reqLv}`}
+        ${isCurrent ? 'กำลังอยู่ที่นี่' : unlocked ? (gmBypass && player.lv < m.reqLv ? 'GM วาร์ปอิสระ' : 'คลิกเพื่อวาร์ปทันที') : `ต้องการ Lv.${m.reqLv}`}
       </span>
     `;
     btn.onclick = () => {
@@ -1283,6 +1928,7 @@ function triggerAttack(): void {
   attackTimer = 0.24;
   attackCooldown = 0.28;
   sound.slash();
+  net.sendState(buildLocalWireState(), true);
   performHitSweep(106, 1.0, false);
 }
 
@@ -1296,6 +1942,7 @@ function triggerSkill1(): void {
   skill1Timer = 0.36;
   attackCooldown = 0.28;
   sound.levelUp();
+  net.sendState(buildLocalWireState(), true);
   spawnParticles(player.x + player.w / 2 + player.face * 36, player.y + 26, 14, '#ffc64f', 160, 120);
   performHitSweep(160, 1.8, true);
   syncHud(true);
@@ -1310,6 +1957,7 @@ function triggerSkill2(): void {
   player.skill2Cooldown = 14;
   player.blessingTimer = 10;
   sound.levelUp();
+  net.sendState(buildLocalWireState(), true);
   spawnParticles(player.x + player.w / 2, player.y + 24, 18, '#ffe270', 140, 80);
   addFloatingText(player.x + player.w / 2, player.y - 12, 'MAPLE BLESSING!', '#ffe270', 1.1);
   toast('เปิดใช้พรเมเปิล! เพิ่มพลังโจมตี + ออร่า 10 วินาที');
@@ -1347,17 +1995,17 @@ function syncHud(force = false): void {
   const eventCount = getClaimableEventCount(player);
   const questDone = player.questProgress >= q.requiredCount;
 
+  const cd1 = Math.ceil(player.skill1Cooldown);
+  const cd2 = Math.ceil(player.skill2Cooldown);
+  const key = `${Math.ceil(player.hp)}/${stats.maxHp}|${player.lv}|${player.xp}|${player.coin}|${stats.atk}|${stats.def}|${player.potions}|${player.kills}|${player.mapId}|${player.tier}|${aliveCount}|${player.questIndex}|${player.questProgress}|${nearPortal?.id || ''}|${nearNpc?.id || ''}|${eventCount}|${player.unseenBagCount}|${cd1}|${cd2}|${player.feverTimer > 0}`;
+  if (!force && key === lastHudKey) return;
+  lastHudKey = key;
+
   document.body.dataset.map = player.mapId;
   document.body.dataset.tier = String(player.tier);
   document.body.dataset.aliveEnemies = String(aliveCount);
   document.body.dataset.nearPortal = nearPortal ? nearPortal.id : '';
   document.body.dataset.nearNpc = nearNpc ? nearNpc.id : '';
-
-  const cd1 = Math.ceil(player.skill1Cooldown);
-  const cd2 = Math.ceil(player.skill2Cooldown);
-  const key = `${Math.ceil(player.hp)}/${stats.maxHp}|${player.lv}|${player.xp}|${player.coin}|${stats.atk}|${stats.def}|${player.potions}|${player.kills}|${player.mapId}|${player.questIndex}|${player.questProgress}|${nearPortal?.id || ''}|${nearNpc?.id || ''}|${eventCount}|${player.unseenBagCount}|${cd1}|${cd2}|${player.feverTimer > 0}`;
-  if (!force && key === lastHudKey) return;
-  lastHudKey = key;
 
   document.getElementById('classline')!.textContent = getAdventurerClass(player.lv);
   document.getElementById('zoneShort')!.textContent = m.thaiName;
@@ -1432,6 +2080,11 @@ function updateSimulation(dtSec: number): void {
   const map = MAPS[player.mapId];
   simTime += dtSec;
   updateAmbient(dtSec);
+  stepRemotePlayers(net.remotePlayers, dtSec);
+  if (localChatTimer > 0) {
+    localChatTimer = Math.max(0, localChatTimer - dtSec);
+    if (localChatTimer === 0) localChatText = '';
+  }
 
   if (trauma > 0) trauma = Math.max(0, trauma - dtSec * 2.4);
 
@@ -1683,6 +2336,7 @@ function updateSimulation(dtSec: number): void {
   const targetCam = Math.max(0, Math.min(Math.max(0, map.width - viewW), player.x - viewW * 0.42));
   cam += (targetCam - cam) * Math.min(1, dtSec * 10);
 
+  net.sendState(buildLocalWireState());
   syncHud(false);
 }
 
@@ -1712,6 +2366,11 @@ function loop(now: number): void {
     heroSurface,
     mapArtSurfaces,
     player,
+    remotePlayers: Array.from(net.remotePlayers.values()),
+    localPlayerName: getCurrentPlayerName(),
+    localIsGmail: Boolean(currentAuthUser),
+    localIsGm: isCurrentUserGm(),
+    localChatText,
     enemies,
     drops,
     floatingTexts,
@@ -1739,11 +2398,29 @@ function startGame(): void {
     updateMapRespawns(player.mapId, enemies, mapSpawns[player.mapId], 0, true);
   }
   setPhase('playing');
+  net.sendIdentityAndState(buildLocalWireState());
+  syncOnlineBadges();
   syncHud(true);
 }
 
 // Keyboard listeners
 window.addEventListener('keydown', (e) => {
+  const activeEl = document.activeElement;
+  const isTyping = activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement;
+
+  if (e.code === 'Escape') {
+    if (activeWin) {
+      closeAllMapleWindows();
+      return;
+    }
+    if (activeNpc) {
+      closeNpcModal();
+      return;
+    }
+  }
+
+  if (isTyping) return;
+
   if (phase === 'title' && (e.code === 'Enter' || e.code === 'Space')) {
     e.preventDefault();
     startGame();
@@ -1796,6 +2473,21 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyG' && !e.repeat) {
     openMapleWindow('world');
+    return;
+  }
+  if (e.code === 'KeyT' && !e.repeat) {
+    openMapleWindow('online');
+    return;
+  }
+  if (e.code === 'F9' && !e.repeat && isCurrentUserGm()) {
+    e.preventDefault();
+    openMapleWindow('gm');
+    return;
+  }
+  if (e.code === 'Enter' && !activeWin && !activeNpc && !e.repeat) {
+    e.preventDefault();
+    openMapleWindow('online');
+    (document.getElementById('chatInput') as HTMLInputElement | null)?.focus();
     return;
   }
 
@@ -1903,16 +2595,37 @@ document.getElementById('dockMapBtn')!.addEventListener('click', (e) => {
   openMapleWindow('world');
   (e.currentTarget as HTMLElement).blur();
 });
+document.getElementById('dockOnlineBtn')!.addEventListener('click', (e) => {
+  openMapleWindow('online');
+  (e.currentTarget as HTMLElement).blur();
+});
+document.getElementById('dockGmBtn')!.addEventListener('click', (e) => {
+  openMapleWindow('gm');
+  (e.currentTarget as HTMLElement).blur();
+});
+document.getElementById('onlineHudPill')!.addEventListener('click', (e) => {
+  openMapleWindow('online');
+  (e.currentTarget as HTMLElement).blur();
+});
 document.getElementById('mapBadgeBtn')!.addEventListener('click', (e) => {
   openMapleWindow('world');
   (e.currentTarget as HTMLElement).blur();
+});
+
+document.getElementById('chatForm')!.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = document.getElementById('chatInput') as HTMLInputElement;
+  if (!input) return;
+  if (net.sendChat(input.value)) {
+    input.value = '';
+  }
 });
 
 document.querySelectorAll<HTMLButtonElement>('[data-close-win]').forEach((btn) => {
   btn.addEventListener('click', () => closeAllMapleWindows());
 });
 
-[eventModal, bagModal, equipModal, questModal, worldModal].forEach((modalEl) => {
+[eventModal, bagModal, equipModal, questModal, worldModal, onlineModal, gmModal].forEach((modalEl) => {
   modalEl.addEventListener('click', (ev) => {
     if (ev.target === modalEl) closeAllMapleWindows();
   });
@@ -2086,8 +2799,90 @@ document.querySelectorAll<HTMLButtonElement>('.ctrl').forEach((btn) => {
   btn.addEventListener('contextmenu', (ev) => ev.preventDefault());
 });
 
+function applyCloudSaveData(cloud: Partial<PlayerState>): void {
+  const validMap: MapId = cloud.mapId && MAPS[cloud.mapId] ? cloud.mapId : 'town';
+  player.mapId = validMap;
+  player.x = typeof cloud.x === 'number' ? cloud.x : MAPS[validMap].spawnX;
+  player.y = typeof cloud.y === 'number' ? cloud.y : MAPS[validMap].spawnY;
+  player.lv = typeof cloud.lv === 'number' ? Math.max(1, cloud.lv) : player.lv;
+  player.xp = typeof cloud.xp === 'number' ? Math.max(0, cloud.xp) : player.xp;
+  player.coin = typeof cloud.coin === 'number' ? Math.max(0, cloud.coin) : player.coin;
+  player.atk = typeof cloud.atk === 'number' ? Math.max(1, cloud.atk) : player.atk;
+  player.def = typeof cloud.def === 'number' ? Math.max(0, cloud.def) : player.def;
+  player.maxHp = typeof cloud.maxHp === 'number' ? Math.max(1, cloud.maxHp) : player.maxHp;
+  player.kills = typeof cloud.kills === 'number' ? Math.max(0, cloud.kills) : player.kills;
+  player.bossKills = typeof cloud.bossKills === 'number' ? Math.max(0, cloud.bossKills) : player.bossKills;
+  player.etcCollected = typeof cloud.etcCollected === 'number' ? Math.max(0, cloud.etcCollected) : player.etcCollected;
+  player.questIndex = typeof cloud.questIndex === 'number' ? Math.max(0, cloud.questIndex) : player.questIndex;
+  player.questProgress = typeof cloud.questProgress === 'number' ? Math.max(0, cloud.questProgress) : player.questProgress;
+  if (Array.isArray(cloud.inventory) && cloud.inventory.length > 0) {
+    player.inventory = cloud.inventory.filter((it) => it && ITEMS[it.itemId] && it.qty > 0);
+  }
+  if (cloud.equipped) {
+    player.equipped = {
+      weapon: cloud.equipped.weapon && ITEMS[cloud.equipped.weapon] ? cloud.equipped.weapon : null,
+      armor: cloud.equipped.armor && ITEMS[cloud.equipped.armor] ? cloud.equipped.armor : null,
+      badge: cloud.equipped.badge && ITEMS[cloud.equipped.badge] ? cloud.equipped.badge : null,
+      ring: cloud.equipped.ring && ITEMS[cloud.equipped.ring] ? cloud.equipped.ring : null,
+    };
+  }
+  if (cloud.starLevels && typeof cloud.starLevels === 'object') {
+    player.starLevels = { ...cloud.starLevels };
+  }
+  if (typeof cloud.dailyUnlockedDay === 'number') player.dailyUnlockedDay = Math.max(1, Math.min(7, cloud.dailyUnlockedDay));
+  if (Array.isArray(cloud.dailyClaimedDays)) player.dailyClaimedDays = [...cloud.dailyClaimedDays];
+  if (Array.isArray(cloud.eventClaimedIds)) player.eventClaimedIds = [...cloud.eventClaimedIds];
+  if (typeof cloud.unseenBagCount === 'number') player.unseenBagCount = Math.max(0, cloud.unseenBagCount);
+  syncPotionCount(player);
+  const stats = computeEffectiveStats(player);
+  player.hp = typeof cloud.hp === 'number' ? Math.max(1, Math.min(stats.maxHp, cloud.hp)) : stats.maxHp;
+  enemies = [];
+  drops = [];
+  updateMapRespawns(player.mapId, enemies, mapSpawns[player.mapId], 0, true);
+  cam = Math.max(0, Math.min(Math.max(0, MAPS[player.mapId].width - viewW), player.x - viewW * 0.4));
+  syncHud(true);
+}
+
+// Subscribe to Firebase Auth (Gmail login + exclusive GM/Dev verification)
+subscribeAuth((user) => {
+  currentAuthUser = user;
+  renderAuthContainers();
+  syncOnlineBadges();
+
+  void getAuthIdToken().then((token) => {
+    net.sendIdentityAndState(buildLocalWireState(), token);
+  });
+
+  if (user && user.isGm) {
+    toast('ยืนยันสิทธิ์ GM/Dev (ffsmilepay53@gmail.com) สำเร็จ! กด F9 เพื่อเปิดแผงควบคุม');
+  }
+
+  if (user && user.emailVerified) {
+    void loadCloudPlayerSave(user.uid)
+      .then((cloud) => {
+        if (cloud) {
+          applyCloudSaveData(cloud);
+          void getAuthIdToken().then((token) => {
+            net.sendIdentityAndState(buildLocalWireState(), token);
+          });
+          toast(`โหลดข้อมูลคลาวด์ของ ${user.displayName} แล้ว`);
+        } else {
+          flushCloudSave();
+        }
+      })
+      .catch((err) => {
+        console.warn('Cloud load error:', err);
+      });
+  }
+  if (activeWin === 'online') renderOnlineModal();
+  if (activeWin === 'gm' && isCurrentUserGm()) renderGmModal();
+});
+
 // Boot
+renderAuthContainers();
 updateMapRespawns(player.mapId, enemies, mapSpawns[player.mapId], 0, true);
+net.connect(buildLocalWireState(), null);
+syncOnlineBadges();
 syncHud(true);
 
 const autostart = new URLSearchParams(window.location.search).get('autostart') === '1';

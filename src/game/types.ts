@@ -276,3 +276,93 @@ export interface PlayerState {
 }
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
+
+export interface AuthUserSummary {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL: string;
+  emailVerified: boolean;
+  isGm: boolean;
+}
+
+export interface RemotePlayer {
+  id: string;
+  uid: string | null;
+  name: string;
+  isGmail: boolean;
+  isGm: boolean;
+  mapId: MapId;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  vx: number;
+  vy: number;
+  face: 1 | -1;
+  lv: number;
+  cls: string;
+  onGround: boolean;
+  onLadder: boolean;
+  walkDist: number;
+  attackTimer: number;
+  skill1Timer: number;
+  blessingActive: boolean;
+  feverActive: boolean;
+  chatText: string;
+  chatTimer: number;
+  lastUpdated: number;
+}
+
+export interface RemotePlayerWire {
+  id: string;
+  uid: string | null;
+  name: string;
+  isGmail: boolean;
+  isGm: boolean;
+  mapId: MapId;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  face: 1 | -1;
+  lv: number;
+  cls: string;
+  onGround: boolean;
+  onLadder: boolean;
+  walkDist: number;
+  attacking: boolean;
+  skill1: boolean;
+  blessingActive: boolean;
+  feverActive: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  name: string;
+  isGmail: boolean;
+  isGm: boolean;
+  mapId: MapId;
+  text: string;
+  timestamp: number;
+}
+
+export interface GmAnnouncement {
+  id: string;
+  senderId: string;
+  name: string;
+  text: string;
+  timestamp: number;
+}
+
+export interface GmRosterEntry {
+  id: string;
+  name: string;
+  isGmail: boolean;
+  isGm: boolean;
+  mapId: MapId;
+  lv: number;
+  cls: string;
+}
+
