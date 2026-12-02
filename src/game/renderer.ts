@@ -24,6 +24,7 @@ export interface RenderContext {
   shakeY: number;
   heroSurface: HTMLCanvasElement | null;
   mapArtSurfaces: (HTMLCanvasElement | null)[];
+  monsterSurfaces: Record<string, HTMLImageElement | HTMLCanvasElement | null>;
   player: PlayerState;
   remotePlayers: RemotePlayer[];
   localPlayerName: string;
@@ -1339,7 +1340,120 @@ function drawBossSprite(ctx: CanvasRenderingContext2D, e: Enemy, x: number, y: n
   ctx.restore();
 }
 
-function drawEnemies(ctx: CanvasRenderingContext2D, enemies: Enemy[], simTime: number): void {
+function drawCustomMonsterSprite(
+  ctx: CanvasRenderingContext2D,
+  e: Enemy,
+  x: number,
+  y: number,
+  simTime: number,
+  sprite: HTMLImageElement | HTMLCanvasElement,
+  isHitFlash: boolean
+): { targetH: number } {
+  const natW = sprite instanceof HTMLImageElement ? sprite.naturalWidth : sprite.width;
+  const natH = sprite instanceof HTMLImageElement ? sprite.naturalHeight : sprite.height;
+  if (!natW || !natH) return { targetH: e.h };
+
+  const tier = e.monsterTier || (e.boss ? 'miniboss' : 'normal');
+  const targetH =
+    tier === 'worldboss'
+      ? 132
+      : tier === 'miniboss' || e.boss
+        ? 116
+        : tier === 'elite'
+          ? 94
+          : tier === 'rare'
+            ? 74
+            : e.kind === 'slime'
+              ? 52
+              : e.kind === 'bat'
+                ? 68
+                : 62;
+  const targetW = Math.round(targetH * (natW / natH));
+  const cx = x + e.w / 2;
+  const bottom = y + e.h;
+
+  // Tier ground aura beneath feet (enhances tier identity without obscuring silhouette)
+  if (e.alive && tier !== 'normal') {
+    const pulse = 0.22 + Math.sin(simTime * 5 + e.phaseOffset) * 0.08;
+    ctx.save();
+    if (tier === 'worldboss') {
+      ctx.fillStyle = `rgba(176, 86, 255, ${(pulse + 0.06).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, e.surfaceY - 2, targetW * 0.48, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 212, 92, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else if (tier === 'miniboss') {
+      ctx.fillStyle = `rgba(255, 134, 56, ${pulse.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, e.surfaceY - 2, targetW * 0.44, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 216, 102, 0.72)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else if (tier === 'rare') {
+      ctx.fillStyle = `rgba(74, 214, 255, ${pulse.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, e.surfaceY - 2, targetW * 0.44, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(175, 244, 255, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else if (tier === 'elite') {
+      ctx.fillStyle = `rgba(110, 231, 135, ${pulse.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, e.surfaceY - 2, targetW * 0.44, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 224, 118, 0.58)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  const moving = Math.abs(e.vx) > 4;
+  const breathe = Math.sin(simTime * 4.2 + e.phaseOffset) * 0.025;
+  const walkBounce =
+    e.behavior === 'flyer' && e.alive
+      ? Math.sin(simTime * 7.5 + e.phaseOffset) * 5
+      : moving && e.alive
+        ? Math.abs(Math.sin(simTime * 9.5 + e.phaseOffset)) * 3.5
+        : 0;
+  let sx = 1 - breathe * 0.6;
+  let sy = 1 + breathe;
+  let lean = 0;
+
+  if (e.telegraphTimer > 0) {
+    sx = 1.07;
+    sy = 0.91;
+    lean = -0.07;
+  } else if (e.chargeTimer > 0) {
+    sx = 1.04;
+    sy = 0.96;
+    lean = 0.09;
+  }
+
+  ctx.save();
+  ctx.translate(cx, bottom - walkBounce);
+  ctx.scale(e.dir * sx, sy);
+  if (lean !== 0) ctx.rotate(lean);
+  if (isHitFlash) {
+    ctx.filter = 'brightness(3.2) contrast(1.4)';
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(sprite, -targetW / 2, -targetH + 4, targetW, targetH);
+  ctx.restore();
+  return { targetH };
+}
+
+function drawEnemies(
+  ctx: CanvasRenderingContext2D,
+  enemies: Enemy[],
+  simTime: number,
+  monsterSurfaces: Record<string, HTMLImageElement | HTMLCanvasElement | null>
+): void {
   for (const e of enemies) {
     if (!e.alive && e.koTimer <= 0) continue;
 
@@ -1354,7 +1468,11 @@ function drawEnemies(ctx: CanvasRenderingContext2D, enemies: Enemy[], simTime: n
       ctx.globalAlpha = 0.4 + s * 0.6;
     }
 
-    const bob = e.behavior === 'hopper' ? 0 : Math.sin(simTime * 6 + e.phaseOffset) * 2.5;
+    const customSprite = e.spriteKey ? monsterSurfaces[e.spriteKey] || null : null;
+    const isSpriteReady =
+      customSprite &&
+      (customSprite instanceof HTMLCanvasElement || (customSprite.complete && customSprite.naturalWidth > 0));
+    const bob = e.behavior === 'hopper' || isSpriteReady ? 0 : Math.sin(simTime * 6 + e.phaseOffset) * 2.5;
     const x = e.x;
     const y = e.y + bob;
 
@@ -1375,7 +1493,10 @@ function drawEnemies(ctx: CanvasRenderingContext2D, enemies: Enemy[], simTime: n
       ctx.stroke();
     }
 
-    if (e.hitFlash > 0) {
+    let renderedSpriteH = e.h;
+    if (isSpriteReady) {
+      renderedSpriteH = drawCustomMonsterSprite(ctx, e, x, y, simTime, customSprite, e.hitFlash > 0).targetH;
+    } else if (e.hitFlash > 0) {
       ctx.fillStyle = '#ffffff';
       rrect(ctx, x, y, e.w, e.h, 12);
       ctx.fill();
@@ -1393,22 +1514,51 @@ function drawEnemies(ctx: CanvasRenderingContext2D, enemies: Enemy[], simTime: n
       drawWraithSprite(ctx, e, x, y, simTime);
     }
 
-    // HP Bar
+    // HP Bar & Tier Badge
     if (e.alive) {
-      const bw = e.boss ? 80 : 38;
+      const tier = e.monsterTier || (e.boss ? 'miniboss' : 'normal');
+      const bw = tier === 'worldboss' ? 96 : e.boss ? 80 : tier === 'elite' || tier === 'rare' ? 56 : 38;
       const bx = x + e.w / 2 - bw / 2;
-      const by = y - 12;
+      const by = isSpriteReady ? y + e.h - renderedSpriteH - 6 : y - 12;
       ctx.fillStyle = '#1d1424';
       ctx.fillRect(bx - 1, by - 1, bw + 2, 6);
-      ctx.fillStyle = '#ff5468';
+      ctx.fillStyle =
+        tier === 'worldboss'
+          ? '#d65cff'
+          : tier === 'rare'
+            ? '#47d7ff'
+            : tier === 'elite'
+              ? '#4be384'
+              : '#ff5468';
       ctx.fillRect(bx, by, bw * Math.max(0, e.hp / e.maxHp), 4);
-      if (e.boss) {
+      if (tier === 'worldboss') {
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#180c24';
+        ctx.fillText(`[WORLD BOSS] ${e.name}`, x + e.w / 2 + 1, by - 7);
+        ctx.fillStyle = '#ffd966';
+        ctx.fillText(`[WORLD BOSS] ${e.name}`, x + e.w / 2, by - 8);
+      } else if (e.boss) {
         ctx.font = 'bold 12px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = '#181020';
         ctx.fillText(`★ ${e.name}`, x + e.w / 2 + 1, by - 7);
         ctx.fillStyle = '#ffe57a';
         ctx.fillText(`★ ${e.name}`, x + e.w / 2, by - 8);
+      } else if (tier === 'rare') {
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#091826';
+        ctx.fillText(`[RARE] ${e.name}`, x + e.w / 2 + 1, by - 6);
+        ctx.fillStyle = '#8ef0ff';
+        ctx.fillText(`[RARE] ${e.name}`, x + e.w / 2, by - 7);
+      } else if (tier === 'elite') {
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#0d1520';
+        ctx.fillText(`[ELITE] ${e.name}`, x + e.w / 2 + 1, by - 6);
+        ctx.fillStyle = '#9cffb4';
+        ctx.fillText(`[ELITE] ${e.name}`, x + e.w / 2, by - 7);
       }
     }
     ctx.restore();
@@ -1878,7 +2028,7 @@ export function renderFrame(rc: RenderContext): void {
   drawPortals(ctx, map.portals, player.lv, rc.nearPortal, rc.simTime, rc.showHudHints);
   drawNpcs(ctx, map.npcs, rc.nearNpc, rc.questReady, rc.simTime, rc.showHudHints);
   drawDrops(ctx, rc.drops, rc.simTime);
-  drawEnemies(ctx, rc.enemies, rc.simTime);
+  drawEnemies(ctx, rc.enemies, rc.simTime, rc.monsterSurfaces);
   drawRemotePlayers(rc);
   drawPlayer(rc);
   if (rc.showHudHints) {

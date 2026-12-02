@@ -161,17 +161,77 @@ export function findNearestNpc(
   return best;
 }
 
+function defaultSpriteKeyForSpawn(spawn: SpawnPoint): string | undefined {
+  if (spawn.spriteKey) return spawn.spriteKey;
+  if (spawn.boss) {
+    if (spawn.bossName === 'Magma Golem') return 'miniboss_magma_golem';
+    if (spawn.bossName === 'Abyss Knight') return 'worldboss_abyss_sovereign';
+    return undefined;
+  }
+  if (spawn.kind === 'slime') return 'normal_crystal_slime';
+  if (spawn.kind === 'shroom') return 'normal_barkhelm_shroom';
+  if (spawn.kind === 'bat') return 'normal_nightwing_gargoyle';
+  if (spawn.kind === 'wolf') return 'rare_frostfang_direwolf';
+  return undefined;
+}
+
 export function createEnemyFromSpawn(mapId: MapId, spawn: SpawnPoint, seqId: number): Enemy {
   const mapIdx = Math.max(0, MAPS[mapId].index - 1); // 0..3 for hunting zones
   const isBoss = spawn.boss;
-  const w = isBoss ? 78 : spawn.kind === 'wolf' ? 46 : spawn.kind === 'slime' ? 38 : 42;
-  const h = isBoss ? 72 : spawn.kind === 'slime' ? 30 : 38;
+  const resolvedTier = spawn.monsterTier || (isBoss ? (spawn.bossName === 'Abyss Knight' ? 'worldboss' : 'miniboss') : 'normal');
+  const isWorldBoss = resolvedTier === 'worldboss';
+  const isElite = !isBoss && resolvedTier === 'elite';
+  const isRare = !isBoss && resolvedTier === 'rare';
+  const w = isWorldBoss ? 88 : isBoss ? 78 : isElite ? 58 : isRare ? 58 : spawn.kind === 'wolf' ? 50 : spawn.kind === 'slime' ? 42 : 44;
+  const h = isWorldBoss ? 86 : isBoss ? 72 : isElite ? 64 : isRare ? 52 : spawn.kind === 'slime' ? 34 : 42;
   const yOffset = spawn.behavior === 'flyer' && !isBoss ? 52 : h;
-  const baseSpeed = isBoss ? 58 + mapIdx * 10 : spawn.behavior === 'charger' ? 76 + mapIdx * 12 : 52 + mapIdx * 10;
-  const maxHp = isBoss ? 38 + mapIdx * 28 : 5 + mapIdx * 4;
-  const atkDamage = isBoss ? 14 + mapIdx * 5 : 6 + mapIdx * 3;
-  const xpReward = isBoss ? 120 + mapIdx * 45 : 18 + mapIdx * 8;
-  const coinReward = isBoss ? 22 + mapIdx * 10 : 3 + mapIdx * 2;
+  const baseSpeed = isWorldBoss
+    ? 64 + mapIdx * 10
+    : isBoss
+      ? 58 + mapIdx * 10
+      : isRare
+        ? 84 + mapIdx * 12
+        : isElite
+          ? 68 + mapIdx * 10
+          : spawn.behavior === 'charger'
+            ? 76 + mapIdx * 12
+            : 52 + mapIdx * 10;
+  const maxHp = isWorldBoss
+    ? Math.round((38 + mapIdx * 28) * 1.35)
+    : isBoss
+      ? 38 + mapIdx * 28
+      : isRare
+        ? Math.round((5 + mapIdx * 4) * 3.1)
+        : isElite
+          ? Math.round((5 + mapIdx * 4) * 2.4)
+          : 5 + mapIdx * 4;
+  const atkDamage = isWorldBoss
+    ? Math.round((14 + mapIdx * 5) * 1.25)
+    : isBoss
+      ? 14 + mapIdx * 5
+      : isRare
+        ? Math.round((6 + mapIdx * 3) * 1.6)
+        : isElite
+          ? Math.round((6 + mapIdx * 3) * 1.4)
+          : 6 + mapIdx * 3;
+  const xpReward = isWorldBoss
+    ? Math.round((120 + mapIdx * 45) * 1.5)
+    : isBoss
+      ? 120 + mapIdx * 45
+      : isRare
+        ? Math.round((18 + mapIdx * 8) * 3.0)
+        : isElite
+          ? Math.round((18 + mapIdx * 8) * 2.2)
+          : 18 + mapIdx * 8;
+  const coinReward = isWorldBoss
+    ? Math.round((22 + mapIdx * 10) * 1.5)
+    : isBoss
+      ? 22 + mapIdx * 10
+      : isRare
+        ? Math.round((3 + mapIdx * 2) * 3.2)
+        : isElite
+          ? Math.round((3 + mapIdx * 2) * 2.5)
+          : 3 + mapIdx * 2;
 
   return {
     id: `${spawn.id}_${seqId}`,
@@ -180,7 +240,9 @@ export function createEnemyFromSpawn(mapId: MapId, spawn: SpawnPoint, seqId: num
     kind: spawn.kind,
     behavior: spawn.behavior,
     boss: isBoss,
-    name: spawn.bossName || spawn.kind,
+    monsterTier: resolvedTier,
+    spriteKey: defaultSpriteKeyForSpawn(spawn),
+    name: spawn.displayName || spawn.bossName || spawn.kind,
     color: spawn.bossColor || '#75c96d',
     x: spawn.x - w / 2,
     y: spawn.y - yOffset,

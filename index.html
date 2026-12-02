@@ -1009,6 +1009,108 @@
       gap: 6px;
     }
 
+    .bestiary-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 9px;
+    }
+
+    @media (max-width: 680px) {
+      .bestiary-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .bestiary-card {
+      background: #101b2e;
+      border: 1.5px solid #486182;
+      border-radius: 12px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .bestiary-card.tier-elite { border-color: #46c978; }
+    .bestiary-card.tier-rare { border-color: #3cc7f4; }
+    .bestiary-card.tier-miniboss { border-color: #f49b3c; }
+    .bestiary-card.tier-worldboss {
+      grid-column: 1 / -1;
+      border-color: #c77dff;
+      box-shadow: inset 0 0 22px rgba(176, 86, 255, 0.2);
+      display: grid;
+      grid-template-columns: 165px 1fr;
+      grid-template-rows: auto auto 1fr auto;
+      column-gap: 14px;
+      row-gap: 4px;
+      align-items: center;
+    }
+
+    .bestiary-card.tier-worldboss .bestiary-stage {
+      grid-column: 1;
+      grid-row: 1 / span 4;
+      height: 132px;
+      margin: 0;
+    }
+
+    .bestiary-card.tier-worldboss > :not(.bestiary-stage) {
+      grid-column: 2;
+      justify-self: start;
+    }
+
+    .bestiary-stage {
+      height: 102px;
+      border-radius: 9px;
+      background: radial-gradient(circle at 50% 62%, #1d314d 0%, #0b1320 100%);
+      border: 1px solid #2b4161;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6px;
+      overflow: hidden;
+    }
+
+    .bestiary-stage img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      image-rendering: pixelated;
+    }
+
+    .tier-badge {
+      display: inline-block;
+      align-self: flex-start;
+      border-radius: 5px;
+      padding: 2px 6px;
+      font-size: 10px;
+      font-weight: 900;
+      letter-spacing: 0.3px;
+      text-transform: uppercase;
+    }
+    .tier-badge.normal { background: #263a52; color: #dbeafe; }
+    .tier-badge.elite { background: #144d2d; color: #8affb8; border: 1px solid #46c978; }
+    .tier-badge.rare { background: #0f3d56; color: #8ef0ff; border: 1px solid #3cc7f4; }
+    .tier-badge.miniboss { background: #592e10; color: #ffd07a; border: 1px solid #f49b3c; }
+    .tier-badge.worldboss { background: #3e175e; color: #ffd966; border: 1px solid #c77dff; }
+
+    .anim-chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: auto;
+      padding-top: 2px;
+    }
+
+    .anim-chip {
+      font-size: 9.5px;
+      font-weight: 800;
+      color: #a9c5e8;
+      background: #182942;
+      border: 1px solid #314b6e;
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+
     .modal-box {
       background: #192942;
       border: 2.5px solid #dba854;
@@ -1856,6 +1958,16 @@
             <span>แผนที่</span>
           </button>
 
+          <button id="dockBestiaryBtn" class="dock-btn" type="button" title="สมุดมอนสเตอร์ 5 ระดับ [B]">
+            <span class="dock-hotkey">B</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 17l2-9 5 3 5-3 2 9z" fill="#d97757" stroke="#ffe7a3" stroke-width="1.5" stroke-linejoin="round"/>
+              <circle cx="9.5" cy="13" r="1.3" fill="#fff2a6"/>
+              <circle cx="14.5" cy="13" r="1.3" fill="#fff2a6"/>
+            </svg>
+            <span>มอนสเตอร์</span>
+          </button>
+
           <button id="dockOnlineBtn" class="dock-btn" type="button" title="ผู้เล่นออนไลน์ &amp; แชท [T]">
             <span class="dock-hotkey">T</span>
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -2109,6 +2221,22 @@
       </div>
       <div class="win-body">
         <div id="worldGrid" class="world-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Monster Bestiary Modal -->
+  <div id="bestiaryModal" class="overlay" role="dialog" aria-modal="true" aria-label="สมุดมอนสเตอร์ Pixel Quest">
+    <div class="modal-box maple-win" style="width:min(100%, 720px)">
+      <div class="win-header">
+        <div class="win-title">
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17l2-9 5 3 5-3 2 9z" fill="#d97757" stroke="#ffe082" stroke-width="1.5" stroke-linejoin="round"/></svg>
+          <span>สมุดมอนสเตอร์ 5 ระดับ (Pixel Art Assets)</span>
+        </div>
+        <button class="win-close" data-close-win="bestiary" type="button" aria-label="ปิด">✕</button>
+      </div>
+      <div class="win-body">
+        <div id="bestiaryGrid" class="bestiary-grid"></div>
       </div>
     </div>
   </div>

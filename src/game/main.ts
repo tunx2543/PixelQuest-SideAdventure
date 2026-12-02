@@ -1,6 +1,6 @@
 import { sound } from './audio';
 import { getItemSvg } from './icons';
-import { CANVAS_H, CANVAS_W, MAPS, MAP_ORDER, QUESTS } from './maps';
+import { CANVAS_H, CANVAS_W, MAPS, MAP_ORDER, MONSTER_BESTIARY, QUESTS } from './maps';
 import {
   advanceEnemyAI,
   applyXpAndLevelUp,
@@ -82,7 +82,7 @@ declare global {
   }
 }
 
-type MapleWindowId = 'event' | 'bag' | 'equip' | 'quest' | 'world' | 'online' | 'gm';
+type MapleWindowId = 'event' | 'bag' | 'equip' | 'quest' | 'world' | 'bestiary' | 'online' | 'gm';
 
 const SAVE_KEY = 'pq-realm-save-v2';
 const GUEST_NAME_KEY = 'pq-guest-name';
@@ -252,6 +252,23 @@ function savePlayer(): void {
 // Pre-baked offscreen asset canvases
 let heroSurface: HTMLCanvasElement | null = null;
 const mapArtSurfaces: (HTMLCanvasElement | null)[] = [];
+const monsterSurfaces: Record<string, HTMLImageElement | null> = {};
+
+const MONSTER_ASSET_PATHS: Record<string, string> = {
+  normal_crystal_slime: '/assets/monsters/normal_crystal_slime.png',
+  normal_barkhelm_shroom: '/assets/monsters/normal_barkhelm_shroom.png',
+  normal_nightwing_gargoyle: '/assets/monsters/normal_nightwing_gargoyle.png',
+  proto_elite_thornfang_raider: '/assets/monsters/proto_elite_thornfang_raider.png',
+  rare_frostfang_direwolf: '/assets/monsters/rare_frostfang_direwolf.png',
+  miniboss_magma_golem: '/assets/monsters/miniboss_magma_golem.png',
+  worldboss_abyss_sovereign: '/assets/monsters/worldboss_abyss_sovereign.png',
+};
+
+Object.entries(MONSTER_ASSET_PATHS).forEach(([key, src]) => {
+  const img = new Image();
+  img.src = src;
+  monsterSurfaces[key] = img;
+});
 
 if (window.__PQ_ASSETS__) {
   const heroImg = new Image();
@@ -459,6 +476,7 @@ const bagModal = document.getElementById('bagModal') as HTMLElement;
 const equipModal = document.getElementById('equipModal') as HTMLElement;
 const questModal = document.getElementById('questModal') as HTMLElement;
 const worldModal = document.getElementById('worldModal') as HTMLElement;
+const bestiaryModal = document.getElementById('bestiaryModal') as HTMLElement;
 const onlineModal = document.getElementById('onlineModal') as HTMLElement;
 const gmModal = document.getElementById('gmModal') as HTMLElement;
 
@@ -614,6 +632,7 @@ function closeAllMapleWindows(): void {
   equipModal.style.display = 'none';
   questModal.style.display = 'none';
   worldModal.style.display = 'none';
+  bestiaryModal.style.display = 'none';
   onlineModal.style.display = 'none';
   gmModal.style.display = 'none';
 }
@@ -652,6 +671,9 @@ function openMapleWindow(id: MapleWindowId): void {
   } else if (id === 'world') {
     renderWorldModal();
     worldModal.style.display = 'flex';
+  } else if (id === 'bestiary') {
+    renderBestiaryModal();
+    bestiaryModal.style.display = 'flex';
   } else if (id === 'online') {
     renderOnlineModal();
     onlineModal.style.display = 'flex';
@@ -1681,6 +1703,57 @@ function renderWorldModal(): void {
   });
 }
 
+function renderBestiaryModal(): void {
+  const grid = document.getElementById('bestiaryGrid')!;
+  grid.innerHTML = '';
+  MONSTER_BESTIARY.forEach((entry) => {
+    const card = document.createElement('div');
+    card.className = `bestiary-card tier-${entry.tier}`;
+
+    const badge = document.createElement('span');
+    badge.className = `tier-badge ${entry.tier}`;
+    badge.textContent = entry.tierLabel;
+
+    const stage = document.createElement('div');
+    stage.className = 'bestiary-stage';
+    const img = document.createElement('img');
+    img.src = entry.spriteUrl;
+    img.alt = entry.name;
+    img.referrerPolicy = 'no-referrer';
+    stage.appendChild(img);
+
+    const title = document.createElement('div');
+    title.style.fontSize = '13px';
+    title.style.fontWeight = '900';
+    title.style.color = '#ffe79e';
+    title.textContent = entry.name;
+
+    const realm = document.createElement('div');
+    realm.style.fontSize = '11px';
+    realm.style.fontWeight = '800';
+    realm.style.color = '#8cd6ff';
+    realm.textContent = entry.realm;
+
+    const desc = document.createElement('div');
+    desc.style.fontSize = '11px';
+    desc.style.color = '#cbd8ec';
+    desc.style.lineHeight = '1.35';
+    desc.textContent = entry.desc;
+
+    const animRow = document.createElement('div');
+    animRow.className = 'anim-chip-row';
+    entry.animReady.forEach((st) => {
+      const chip = document.createElement('span');
+      chip.className = 'anim-chip';
+      chip.textContent = st;
+      animRow.appendChild(chip);
+    });
+
+    card.append(badge, stage, title, realm, desc, animRow);
+    grid.appendChild(card);
+  });
+}
+
 function closeNpcModal(): void {
   activeNpc = null;
   npcModal.style.display = 'none';
@@ -2365,6 +2438,7 @@ function loop(now: number): void {
     shakeY,
     heroSurface,
     mapArtSurfaces,
+    monsterSurfaces,
     player,
     remotePlayers: Array.from(net.remotePlayers.values()),
     localPlayerName: getCurrentPlayerName(),
@@ -2473,6 +2547,10 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyG' && !e.repeat) {
     openMapleWindow('world');
+    return;
+  }
+  if (e.code === 'KeyB' && !e.repeat) {
+    openMapleWindow('bestiary');
     return;
   }
   if (e.code === 'KeyT' && !e.repeat) {
@@ -2595,6 +2673,10 @@ document.getElementById('dockMapBtn')!.addEventListener('click', (e) => {
   openMapleWindow('world');
   (e.currentTarget as HTMLElement).blur();
 });
+document.getElementById('dockBestiaryBtn')!.addEventListener('click', (e) => {
+  openMapleWindow('bestiary');
+  (e.currentTarget as HTMLElement).blur();
+});
 document.getElementById('dockOnlineBtn')!.addEventListener('click', (e) => {
   openMapleWindow('online');
   (e.currentTarget as HTMLElement).blur();
@@ -2625,7 +2707,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-close-win]').forEach((btn) =
   btn.addEventListener('click', () => closeAllMapleWindows());
 });
 
-[eventModal, bagModal, equipModal, questModal, worldModal, onlineModal, gmModal].forEach((modalEl) => {
+[eventModal, bagModal, equipModal, questModal, worldModal, bestiaryModal, onlineModal, gmModal].forEach((modalEl) => {
   modalEl.addEventListener('click', (ev) => {
     if (ev.target === modalEl) closeAllMapleWindows();
   });

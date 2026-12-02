@@ -1,4 +1,4 @@
-import type { GameMap, MapId, QuestDef, SpawnPoint } from './types';
+import type { GameMap, MapId, MonsterTier, QuestDef, SpawnPoint } from './types';
 
 export const CANVAS_W = 960;
 export const CANVAS_H = 540;
@@ -83,7 +83,12 @@ function makeSpawn(
   respawnSec = 4,
   boss = false,
   bossName?: string,
-  bossColor?: string
+  bossColor?: string,
+  extra?: {
+    monsterTier?: SpawnPoint['monsterTier'];
+    spriteKey?: string;
+    displayName?: string;
+  }
 ): SpawnPoint {
   return {
     id,
@@ -97,6 +102,9 @@ function makeSpawn(
     boss,
     bossName,
     bossColor,
+    monsterTier: extra?.monsterTier,
+    spriteKey: extra?.spriteKey,
+    displayName: extra?.displayName,
     respawnSec,
     cooldown: 0,
   };
@@ -284,6 +292,11 @@ export const MAPS: Record<MapId, GameMap> = {
       makeSpawn('gf_8', 930, 282, 830, 1060, 2, 'shroom', 'hopper', 4.5),
       makeSpawn('gf_9', 620, 194, 530, 710, 3, 'bat', 'flyer', 4.5),
       makeSpawn('gf_10', 1480, 282, 1370, 1590, 2, 'shroom', 'hopper', 4.5),
+      makeSpawn('gf_elite', 560, FLOOR_Y, 390, 740, 0, 'wolf', 'charger', 6.5, false, undefined, '#6ee787', {
+        monsterTier: 'elite',
+        spriteKey: 'proto_elite_thornfang_raider',
+        displayName: 'Thornfang Raider',
+      }),
       makeSpawn('gf_boss', 1760, FLOOR_Y, 1540, 1920, 0, 'shroom', 'boss', 16, true, 'Forest Guardian', '#75c96d'),
     ],
   },
@@ -359,13 +372,20 @@ export const MAPS: Record<MapId, GameMap> = {
       makeSpawn('em_2', 880, FLOOR_Y, 680, 1140, 0, 'bat', 'flyer', 4.0),
       makeSpawn('em_3', 1360, FLOOR_Y, 1160, 1550, 0, 'wolf', 'charger', 4.5),
       makeSpawn('em_4', 360, 372, 260, 470, 1, 'bat', 'flyer', 4.0),
-      makeSpawn('em_5', 840, 372, 710, 970, 1, 'slime', 'hopper', 4.0),
+      makeSpawn('em_5', 840, 372, 710, 970, 1, 'wolf', 'charger', 6.5, false, undefined, '#6ee787', {
+        monsterTier: 'elite',
+        spriteKey: 'proto_elite_thornfang_raider',
+        displayName: 'Thornfang Raider',
+      }),
       makeSpawn('em_6', 1340, 372, 1210, 1480, 1, 'bat', 'flyer', 4.0),
       makeSpawn('em_7', 500, 280, 400, 600, 2, 'bat', 'flyer', 4.5),
       makeSpawn('em_8', 1050, 280, 930, 1160, 2, 'wolf', 'charger', 4.5),
       makeSpawn('em_9', 660, 192, 570, 760, 3, 'bat', 'flyer', 4.5),
       makeSpawn('em_10', 1580, 280, 1480, 1690, 2, 'bat', 'flyer', 4.5),
-      makeSpawn('em_boss', 1800, FLOOR_Y, 1580, 1960, 0, 'bat', 'boss', 18, true, 'Magma Golem', '#f07842'),
+      makeSpawn('em_boss', 1800, FLOOR_Y, 1580, 1960, 0, 'bat', 'boss', 18, true, 'Magma Golem', '#f07842', {
+        monsterTier: 'miniboss',
+        spriteKey: 'miniboss_magma_golem',
+      }),
     ],
   },
 
@@ -438,7 +458,11 @@ export const MAPS: Record<MapId, GameMap> = {
     spawns: [
       makeSpawn('fr_1', 390, FLOOR_Y, 220, 650, 0, 'wolf', 'charger', 4.0),
       makeSpawn('fr_2', 880, FLOOR_Y, 680, 1140, 0, 'slime', 'hopper', 4.0),
-      makeSpawn('fr_3', 1360, FLOOR_Y, 1160, 1550, 0, 'wolf', 'charger', 4.5),
+      makeSpawn('fr_3', 1360, FLOOR_Y, 1160, 1550, 0, 'wolf', 'charger', 8.0, false, undefined, '#6ee7ff', {
+        monsterTier: 'rare',
+        spriteKey: 'rare_frostfang_direwolf',
+        displayName: 'Frostfang Alpha',
+      }),
       makeSpawn('fr_4', 360, 370, 250, 480, 1, 'wolf', 'charger', 4.5),
       makeSpawn('fr_5', 830, 370, 700, 960, 1, 'bat', 'flyer', 4.0),
       makeSpawn('fr_6', 1340, 370, 1200, 1470, 1, 'wolf', 'charger', 4.5),
@@ -527,9 +551,97 @@ export const MAPS: Record<MapId, GameMap> = {
       makeSpawn('ct_8', 1050, 274, 930, 1170, 2, 'wolf', 'charger', 4.5),
       makeSpawn('ct_9', 670, 184, 570, 770, 3, 'wraith', 'flyer', 4.5),
       makeSpawn('ct_10', 1590, 274, 1490, 1700, 2, 'wraith', 'flyer', 4.5),
-      makeSpawn('ct_boss', 1820, FLOOR_Y, 1590, 1980, 0, 'wraith', 'boss', 20, true, 'Abyss Knight', '#b27be8'),
+      makeSpawn('ct_boss', 1820, FLOOR_Y, 1590, 1980, 0, 'wraith', 'boss', 20, true, 'Abyss Knight', '#b27be8', {
+        monsterTier: 'worldboss',
+        spriteKey: 'worldboss_abyss_sovereign',
+      }),
     ],
   },
 };
 
 export const MAP_ORDER: MapId[] = ['town', 'greenfield', 'ember', 'frostpeak', 'citadel'];
+
+export interface MonsterBestiaryEntry {
+  id: string;
+  name: string;
+  tier: MonsterTier;
+  tierLabel: string;
+  realm: string;
+  spriteUrl: string;
+  desc: string;
+  animReady: string[];
+}
+
+export const MONSTER_BESTIARY: MonsterBestiaryEntry[] = [
+  {
+    id: 'normal_crystal_slime',
+    name: 'Crystal Core Slime',
+    tier: 'normal',
+    tierLabel: 'Normal Monster',
+    realm: 'Greenfield / Ember Cave / Frostpeak',
+    spriteUrl: '/assets/monsters/normal_crystal_slime.png',
+    desc: 'สไลม์ผลึกมรกตที่มีแกนพลังเวทสีทองและหนามแร่แหลมคมกลางหลัง',
+    animReady: ['Idle', 'Walk', 'Attack', 'Hit', 'Death'],
+  },
+  {
+    id: 'normal_barkhelm_shroom',
+    name: 'Barkhelm Shroomling',
+    tier: 'normal',
+    tierLabel: 'Normal Monster',
+    realm: 'Greenfield',
+    spriteUrl: '/assets/monsters/normal_barkhelm_shroom.png',
+    desc: 'นักรบเห็ดป่าสวมเกราะเปลือกไม้มอส ถือกระบองหนามไม้โอ๊คคู่กาย',
+    animReady: ['Idle', 'Walk', 'Attack', 'Hit', 'Death'],
+  },
+  {
+    id: 'normal_nightwing_gargoyle',
+    name: 'Obsidian Nightwing',
+    tier: 'normal',
+    tierLabel: 'Normal Monster',
+    realm: 'Greenfield / Ember Cave / Frostpeak',
+    spriteUrl: '/assets/monsters/normal_nightwing_gargoyle.png',
+    desc: 'การ์กอยล์ค้างคาวปีกม่วงทมิฬ หางหนามแหลม โฉบโจมตีกลางอากาศ',
+    animReady: ['Idle', 'Walk', 'Attack', 'Hit', 'Death'],
+  },
+  {
+    id: 'proto_elite_thornfang_raider',
+    name: 'Thornfang Raider',
+    tier: 'elite',
+    tierLabel: 'Elite Monster',
+    realm: 'Greenfield / Ember Cave',
+    spriteUrl: '/assets/monsters/proto_elite_thornfang_raider.png',
+    desc: 'ขุนพลเขี้ยวเกล็ดมรกต เกราะไหล่ประดับรูนมรกต พร้อมดาบสับกระดูกออบซิเดียน',
+    animReady: ['Idle', 'Walk', 'Attack', 'Hit', 'Death'],
+  },
+  {
+    id: 'rare_frostfang_direwolf',
+    name: 'Frostfang Alpha',
+    tier: 'rare',
+    tierLabel: 'Rare Monster',
+    realm: 'Frostpeak / Ember Cave / Shadow Citadel',
+    spriteUrl: '/assets/monsters/rare_frostfang_direwolf.png',
+    desc: 'หมาป่าจ่าฝูงเหมันต์เกราะรูนไพลิน แผงคริสตัลน้ำแข็งเรืองแสงกลางหลัง',
+    animReady: ['Idle', 'Walk', 'Attack', 'Hit', 'Death'],
+  },
+  {
+    id: 'miniboss_magma_golem',
+    name: 'Magma Golem',
+    tier: 'miniboss',
+    tierLabel: 'Mini Boss',
+    realm: 'Ember Cave (Lv.6+)',
+    spriteUrl: '/assets/monsters/miniboss_magma_golem.png',
+    desc: 'โกเลมศิลาออบซิเดียนหลอมละลาย แกนกลางอัคคีร้อนแรงและหมัดหินภูเขาไฟ',
+    animReady: ['Idle', 'Walk', 'Attack', 'Hit', 'Death'],
+  },
+  {
+    id: 'worldboss_abyss_sovereign',
+    name: 'Abyss Sovereign',
+    tier: 'worldboss',
+    tierLabel: 'World Boss',
+    realm: 'Shadow Citadel (Lv.16+)',
+    spriteUrl: '/assets/monsters/worldboss_abyss_sovereign.png',
+    desc: 'จอมราชาอัศวินมังกรทมิฬแห่งปราสาทเงา สวมเกราะเกล็ดมังกรและดาบยักษ์รูนต้องสาป',
+    animReady: ['Idle', 'Walk', 'Attack', 'Hit', 'Death'],
+  },
+];
+

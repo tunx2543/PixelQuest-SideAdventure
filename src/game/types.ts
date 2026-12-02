@@ -2,6 +2,7 @@ export type MapId = 'town' | 'greenfield' | 'ember' | 'frostpeak' | 'citadel';
 
 export type EnemyKind = 'slime' | 'shroom' | 'bat' | 'wolf' | 'wraith';
 export type EnemyBehavior = 'hopper' | 'flyer' | 'charger' | 'boss';
+export type MonsterTier = 'normal' | 'elite' | 'rare' | 'miniboss' | 'worldboss';
 
 export type ItemCategory = 'equip' | 'use' | 'etc';
 export type EquipSlot = 'weapon' | 'armor' | 'badge' | 'ring';
@@ -105,6 +106,9 @@ export interface SpawnPoint {
   boss: boolean;
   bossName?: string;
   bossColor?: string;
+  monsterTier?: MonsterTier;
+  spriteKey?: string;
+  displayName?: string;
   respawnSec: number;
   cooldown: number;
 }
@@ -151,6 +155,8 @@ export interface Enemy {
   kind: EnemyKind;
   behavior: EnemyBehavior;
   boss: boolean;
+  monsterTier?: MonsterTier;
+  spriteKey?: string;
   name: string;
   color: string;
   x: number;
