@@ -18,9 +18,40 @@ import {
 } from './physics';
 import { getViewportYOffset, renderFrame } from './renderer';
 import {
+  ACHIEVEMENT_DEFS,
+  CRAFT_RECIPES,
+  SHOP_CATALOG,
+  SKILL_DEFS,
+  adoptPet,
+  allocateApStat,
+  buyShopItem,
+  canCraftRecipe,
+  chooseJob,
+  claimAchievement,
+  computePowerScore,
+  craftRecipe,
+  createDefaultSkillLevels,
+  createDefaultStats,
+  equipPet,
+  equipTitle,
+  feedPet,
+  getAchievementProgress,
+  getArenaWaveConfig,
+  getClaimableAchievementCount,
+  getPetLootRadius,
+  getSkillInfo,
+  petNeedXp,
+  resetApStats,
+  upgradeSkill,
+} from './progression';
+import {
   DAILY_REWARDS,
   EVENT_MISSIONS,
   ITEMS,
+  JOB_DEFS,
+  MAX_STAR_FORCE,
+  PET_DEFS,
+  TITLE_DEFS,
   addItemToInventory,
   claimDailyReward,
   claimEventMission,
@@ -38,14 +69,17 @@ import {
   starForceSlot,
   syncPotionCount,
   unequipSlot,
+  useStarScroll,
 } from './systems';
 import {
+  fetchTopLeaderboard,
   getAuthIdToken,
   loadCloudPlayerSave,
   saveCloudPlayerSave,
   signInWithGoogle,
   signOutGoogle,
   subscribeAuth,
+  upsertLeaderboardEntry,
 } from './firebase';
 import {
   filterPlayersInMap,
@@ -53,7 +87,7 @@ import {
   sanitizeDisplayName,
   stepRemotePlayers,
 } from './multiplayer';
-import { MultiplayerClient } from './net';
+import { MultiplayerClient, type PlayerNetMeta } from './net';
 import type {
   AuthUserSummary,
   ChatMessage,
@@ -64,13 +98,17 @@ import type {
   GamePhase,
   GmRosterEntry,
   ItemCategory,
+  JobId,
+  LeaderboardEntry,
   MapId,
   NpcDef,
   Particle,
   PlayerState,
   Portal,
   RemotePlayerWire,
+  SkillKey,
   SpawnPoint,
+  StatKey,
 } from './types';
 
 declare global {
@@ -125,7 +163,8 @@ function loadSavedPlayer(): Partial<PlayerState> {
 }
 
 const saved = loadSavedPlayer();
-const startMapId: MapId = saved.mapId && MAPS[saved.mapId] ? saved.mapId : 'town';
+const startMapId: MapId =
+  saved.mapId && MAPS[saved.mapId] && saved.mapId !== 'arena' ? saved.mapId : 'town';
 
 const initialInventory = Array.isArray(saved.inventory) && saved.inventory.length > 0
   ? saved.inventory.filter((it) => it && ITEMS[it.itemId] && it.qty > 0)
@@ -137,21 +176,41 @@ if (typeof saved.potions === 'number' && !Array.isArray(saved.inventory)) {
   else if (saved.potions > 0) initialInventory.push({ itemId: 'red_potion', qty: saved.potions });
 }
 
+const savedStats = saved.stats && typeof saved.stats === 'object' ? saved.stats : createDefaultStats();
+const savedSkills = saved.skillLevels && typeof saved.skillLevels === 'object' ? saved.skillLevels : createDefaultSkillLevels();
+
 const player: PlayerState = {
   mapId: startMapId,
-  x: typeof saved.x === 'number' ? saved.x : MAPS[startMapId].spawnX,
-  y: typeof saved.y === 'number' ? saved.y : MAPS[startMapId].spawnY,
+  x: typeof saved.x === 'number' && startMapId === saved.mapId ? saved.x : MAPS[startMapId].spawnX,
+  y: typeof saved.y === 'number' && startMapId === saved.mapId ? saved.y : MAPS[startMapId].spawnY,
   w: 34,
   h: 54,
   vx: 0,
   vy: 0,
   hp: typeof saved.hp === 'number' ? Math.max(1, saved.hp) : 100,
   maxHp: typeof saved.maxHp === 'number' ? saved.maxHp : 100,
+  mp: typeof saved.mp === 'number' ? Math.max(0, saved.mp) : 60,
+  maxMp: typeof saved.maxMp === 'number' ? Math.max(1, saved.maxMp) : 60,
   lv: typeof saved.lv === 'number' ? saved.lv : 1,
   xp: typeof saved.xp === 'number' ? saved.xp : 0,
   coin: typeof saved.coin === 'number' ? saved.coin : 0,
   atk: typeof saved.atk === 'number' ? saved.atk : 10,
   def: typeof saved.def === 'number' ? saved.def : 0,
+  job: saved.job && JOB_DEFS[saved.job] ? saved.job : 'beginner',
+  ap: typeof saved.ap === 'number' ? Math.max(0, saved.ap) : 0,
+  sp: typeof saved.sp === 'number' ? Math.max(0, saved.sp) : 0,
+  stats: {
+    str: Math.max(0, Number(savedStats.str) || 0),
+    dex: Math.max(0, Number(savedStats.dex) || 0),
+    vit: Math.max(0, Number(savedStats.vit) || 0),
+    luk: Math.max(0, Number(savedStats.luk) || 0),
+  },
+  skillLevels: {
+    slash: Math.max(1, Number(savedSkills.slash) || 1),
+    blessing: Math.max(1, Number(savedSkills.blessing) || 1),
+    ultimate: Math.max(1, Number(savedSkills.ultimate) || 1),
+    mastery: Math.max(0, Number(savedSkills.mastery) || 0),
+  },
   face: 1,
   onGround: true,
   onLadder: false,
@@ -161,6 +220,8 @@ const player: PlayerState = {
   kills: typeof saved.kills === 'number' ? saved.kills : 0,
   bossKills: typeof saved.bossKills === 'number' ? saved.bossKills : 0,
   etcCollected: typeof saved.etcCollected === 'number' ? saved.etcCollected : 0,
+  craftsDone: typeof saved.craftsDone === 'number' ? Math.max(0, saved.craftsDone) : 0,
+  bestArenaWave: typeof saved.bestArenaWave === 'number' ? Math.max(0, saved.bestArenaWave) : 0,
   questIndex: typeof saved.questIndex === 'number' ? saved.questIndex : 0,
   questProgress: typeof saved.questProgress === 'number' ? saved.questProgress : 0,
   dropThroughTimer: 0,
@@ -177,6 +238,17 @@ const player: PlayerState = {
     ring: saved.equipped?.ring && ITEMS[saved.equipped.ring] ? saved.equipped.ring : null,
   },
   starLevels: saved.starLevels && typeof saved.starLevels === 'object' ? { ...saved.starLevels } : {},
+  equippedPet: saved.equippedPet && PET_DEFS[saved.equippedPet] ? saved.equippedPet : null,
+  pets: Array.isArray(saved.pets)
+    ? saved.pets.filter((pt) => pt && PET_DEFS[pt.id]).map((pt) => ({ id: pt.id, lv: Math.max(1, Math.min(10, pt.lv || 1)), xp: Math.max(0, pt.xp || 0) }))
+    : [],
+  activeTitle: saved.activeTitle && TITLE_DEFS[saved.activeTitle] ? saved.activeTitle : null,
+  unlockedTitles: Array.isArray(saved.unlockedTitles)
+    ? saved.unlockedTitles.filter((id) => typeof id === 'string' && TITLE_DEFS[id])
+    : [],
+  claimedAchievements: Array.isArray(saved.claimedAchievements)
+    ? saved.claimedAchievements.filter((id) => typeof id === 'string')
+    : [],
   dailyUnlockedDay: typeof saved.dailyUnlockedDay === 'number' ? Math.max(1, saved.dailyUnlockedDay) : 1,
   dailyClaimedDays: Array.isArray(saved.dailyClaimedDays) ? saved.dailyClaimedDays : [],
   eventClaimedIds: Array.isArray(saved.eventClaimedIds) ? saved.eventClaimedIds : [],
@@ -186,12 +258,21 @@ const player: PlayerState = {
   blessingTimer: 0,
   skill1Cooldown: 0,
   skill2Cooldown: 0,
+  skill3Cooldown: 0,
+  dashCooldown: 0,
+  dashTimer: 0,
+  comboCount: 0,
+  comboTimer: 0,
   unseenBagCount: typeof saved.unseenBagCount === 'number' ? saved.unseenBagCount : 0,
 };
 
 syncPotionCount(player);
-if (typeof saved.hp !== 'number') {
-  player.hp = computeEffectiveStats(player).maxHp;
+{
+  const initStats = computeEffectiveStats(player);
+  if (typeof saved.hp !== 'number') player.hp = initStats.maxHp;
+  if (typeof saved.mp !== 'number') player.mp = initStats.maxMp;
+  player.hp = Math.min(initStats.maxHp, player.hp);
+  player.mp = Math.min(initStats.maxMp, player.mp);
 }
 
 function getCurrentPlayerName(): string {
@@ -205,6 +286,9 @@ function flushCloudSave(): void {
   void saveCloudPlayerSave(uid, displayName, player).catch((err) => {
     console.warn('Cloud save failed:', err);
   });
+  void upsertLeaderboardEntry(uid, displayName, player, isCurrentUserGm()).catch((err) => {
+    console.warn('Leaderboard sync failed:', err);
+  });
 }
 
 function savePlayer(): void {
@@ -212,25 +296,39 @@ function savePlayer(): void {
     localStorage.setItem(
       SAVE_KEY,
       JSON.stringify({
-        mapId: player.mapId,
+        mapId: player.mapId === 'arena' ? 'town' : player.mapId,
         x: Math.round(player.x),
         y: Math.round(player.y),
         hp: Math.round(player.hp),
         maxHp: player.maxHp,
+        mp: Math.round(player.mp),
+        maxMp: player.maxMp,
         lv: player.lv,
         xp: player.xp,
         coin: player.coin,
         atk: player.atk,
         def: player.def,
+        job: player.job,
+        ap: player.ap,
+        sp: player.sp,
+        stats: player.stats,
+        skillLevels: player.skillLevels,
         potions: player.potions,
         kills: player.kills,
         bossKills: player.bossKills,
         etcCollected: player.etcCollected,
+        craftsDone: player.craftsDone,
+        bestArenaWave: player.bestArenaWave,
         questIndex: player.questIndex,
         questProgress: player.questProgress,
         inventory: player.inventory,
         equipped: player.equipped,
         starLevels: player.starLevels,
+        equippedPet: player.equippedPet,
+        pets: player.pets,
+        activeTitle: player.activeTitle,
+        unlockedTitles: player.unlockedTitles,
+        claimedAchievements: player.claimedAchievements,
         dailyUnlockedDay: player.dailyUnlockedDay,
         dailyClaimedDays: player.dailyClaimedDays,
         eventClaimedIds: player.eventClaimedIds,
@@ -310,6 +408,7 @@ const mapSpawns: Record<MapId, SpawnPoint[]> = {
   ember: MAPS.ember.spawns.map((s) => ({ ...s })),
   frostpeak: MAPS.frostpeak.spawns.map((s) => ({ ...s })),
   citadel: MAPS.citadel.spawns.map((s) => ({ ...s })),
+  arena: [],
 };
 
 let enemies: Enemy[] = [];
@@ -386,8 +485,11 @@ let viewH = CANVAS_H;
 let phase: GamePhase = 'title';
 let activeNpc: NpcDef | null = null;
 let activeWin: MapleWindowId | null = null;
-let eventTab: 'daily' | 'missions' = 'daily';
-let bagTab: ItemCategory = 'equip';
+let eventTab: 'daily' | 'missions' | 'achievements' = 'daily';
+let bagTab: ItemCategory | 'forge' = 'equip';
+let equipTab: 'gear' | 'ap' | 'class' | 'pet' = 'gear';
+let onlineTab: 'chat' | 'party' | 'leaderboard' = 'chat';
+let chatChannel: 'map' | 'party' = 'map';
 let selectedBagItemId: string | null = null;
 let selectedEquipSlot: EquipSlot = 'weapon';
 
@@ -398,10 +500,19 @@ let trauma = 0;
 let attackTimer = 0;
 let attackCooldown = 0;
 let skill1Timer = 0;
+let skill3Timer = 0;
+let petPos: { x: number; y: number } | null = null;
+let arenaWave = 1;
+let arenaCleared = false;
+let arenaIntermissionTimer = 0;
+let burnTextAcc = 0;
 let nearPortal: Portal | null = null;
 let nearNpc: NpcDef | null = null;
 let toastTimer: number | undefined;
 let lastHudKey = '';
+let pendingPartyInvite: { code: string; fromName: string } | null = null;
+let leaderboardEntries: LeaderboardEntry[] = [];
+let leaderboardLoading = false;
 
 const held = {
   left: false,
@@ -500,7 +611,10 @@ function buildLocalWireState(): RemotePlayerWire {
     vy: player.vy,
     face: player.face,
     lv: player.lv,
-    cls: getAdventurerClass(player.lv),
+    cls: getAdventurerClass(player.lv, player.job),
+    job: player.job,
+    activeTitle: player.activeTitle,
+    equippedPet: player.equippedPet,
     onGround: player.onGround,
     onLadder: player.onLadder,
     walkDist: player.walkDist,
@@ -508,6 +622,14 @@ function buildLocalWireState(): RemotePlayerWire {
     skill1: skill1Timer > 0,
     blessingActive: player.blessingTimer > 0,
     feverActive: player.feverTimer > 0,
+  };
+}
+
+function getNetMeta(): PlayerNetMeta {
+  return {
+    powerScore: computePowerScore(player),
+    bossKills: player.bossKills,
+    bestArenaWave: player.bestArenaWave,
   };
 }
 
@@ -520,6 +642,18 @@ function showGmBanner(senderName: string, text: string): void {
   gmBannerTimer = window.setTimeout(() => {
     el.style.display = 'none';
   }, 6000);
+}
+
+function renderPartyInviteBanner(): void {
+  const banner = document.getElementById('partyInviteBanner');
+  const txt = document.getElementById('partyInviteText');
+  if (!banner || !txt) return;
+  if (!pendingPartyInvite) {
+    banner.style.display = 'none';
+    return;
+  }
+  txt.textContent = `${pendingPartyInvite.fromName} ชวนเข้าปาร์ตี้ [${pendingPartyInvite.code}]`;
+  banner.style.display = 'flex';
 }
 
 const net = new MultiplayerClient({
@@ -562,6 +696,19 @@ const net = new MultiplayerClient({
   onGmStatus: () => {
     syncOnlineBadges();
     if (activeWin === 'gm' && isCurrentUserGm()) renderGmModal();
+  },
+  onPartyState: (party) => {
+    if (!party && chatChannel === 'party') {
+      chatChannel = 'map';
+    }
+    if (activeWin === 'online') renderOnlineModal();
+    syncHud(true);
+  },
+  onPartyInvite: (invite) => {
+    pendingPartyInvite = invite;
+    renderPartyInviteBanner();
+    sound.npc();
+    toast(`${invite.fromName} ชวนคุณเข้าปาร์ตี้!`);
   },
 });
 
@@ -675,6 +822,7 @@ function openMapleWindow(id: MapleWindowId): void {
     renderBestiaryModal();
     bestiaryModal.style.display = 'flex';
   } else if (id === 'online') {
+    if (onlineTab === 'leaderboard') void refreshLeaderboard();
     renderOnlineModal();
     onlineModal.style.display = 'flex';
   } else if (id === 'gm') {
@@ -682,6 +830,16 @@ function openMapleWindow(id: MapleWindowId): void {
     renderGmModal();
     gmModal.style.display = 'flex';
   }
+}
+
+function spawnArenaWave(waveNum: number): void {
+  const cfg = getArenaWaveConfig(waveNum);
+  const waveSpawns = cfg.spawns.map((s) => ({ ...s }));
+  mapSpawns.arena = waveSpawns;
+  enemies = [];
+  updateMapRespawns('arena', enemies, waveSpawns, 0, true);
+  toast(cfg.title);
+  addFloatingText(player.x + player.w / 2, player.y - 26, `ARENA WAVE ${waveNum}/5!`, '#ffe270', 1.3);
 }
 
 function enterMap(targetMapId: MapId, targetPortalId?: string): void {
@@ -710,13 +868,24 @@ function enterMap(targetMapId: MapId, targetPortalId?: string): void {
   player.onGround = true;
   player.onLadder = false;
   player.tier = 0;
+  if (player.equippedPet) {
+    petPos = { x: player.x - player.face * 30, y: player.y + player.h - 18 };
+  }
   cam = Math.max(0, Math.min(Math.max(0, targetMap.width - viewW), player.x - viewW * 0.4));
 
-  updateMapRespawns(targetMapId, enemies, mapSpawns[targetMapId], 0, true);
+  if (targetMapId === 'arena') {
+    arenaWave = 1;
+    arenaCleared = false;
+    arenaIntermissionTimer = 0;
+    spawnArenaWave(1);
+  } else {
+    updateMapRespawns(targetMapId, enemies, mapSpawns[targetMapId], 0, true);
+    toast(`เดินทางสู่ ${targetMap.name} (${targetMap.thaiName})`);
+  }
+
   sound.portal();
   spawnParticles(player.x + player.w / 2, player.y + player.h / 2, 16, '#80f3ff', 150, 120);
-  toast(`เดินทางสู่ ${targetMap.name} (${targetMap.thaiName})`);
-  net.sendState(buildLocalWireState(), true);
+  net.sendState(buildLocalWireState(), true, getNetMeta());
   syncOnlineBadges();
   syncHud(true);
   savePlayer();
@@ -769,17 +938,38 @@ function useItemById(itemId: string): void {
   }
   if (def.category === 'use') {
     const stats = computeEffectiveStats(player);
-    if (def.healHp) {
-      if (player.hp >= stats.maxHp) {
-        toast('พลังชีวิตเต็มอยู่แล้ว');
+    if (def.healHp || def.healMp) {
+      const needHp = (def.healHp ?? 0) > 0 && player.hp < stats.maxHp;
+      const needMp = (def.healMp ?? 0) > 0 && player.mp < stats.maxMp;
+      if (!needHp && !needMp) {
+        toast('พลังชีวิตและมานาเต็มอยู่แล้ว');
         return;
       }
       if (!removeItemFromInventory(player, itemId, 1)) return;
-      player.hp = Math.min(stats.maxHp, player.hp + def.healHp);
+      if (def.healHp) {
+        player.hp = Math.min(stats.maxHp, player.hp + def.healHp);
+        addFloatingText(player.x + player.w / 2, player.y - 8, `+${def.healHp} HP`, '#7bff9d', 1.05);
+      }
+      if (def.healMp) {
+        player.mp = Math.min(stats.maxMp, player.mp + def.healMp);
+        addFloatingText(player.x + player.w / 2, player.y - 22, `+${def.healMp} MP`, '#7de8ff', 1.0);
+      }
       sound.pickup(true);
-      addFloatingText(player.x + player.w / 2, player.y - 8, `+${def.healHp} HP`, '#7bff9d', 1.05);
-      spawnParticles(player.x + player.w / 2, player.y + 24, 10, '#7bff9d', 90, 60);
-      toast(`ใช้ ${def.name} (+${def.healHp} HP)`);
+      spawnParticles(player.x + player.w / 2, player.y + 24, 10, def.healMp && !def.healHp ? '#7de8ff' : '#7bff9d', 90, 60);
+      toast(`ใช้ ${def.name} สำเร็จ`);
+    } else if (def.petXp) {
+      const targetPetId = player.equippedPet || player.pets[0]?.id;
+      if (!targetPetId) {
+        toast('กรุณารับเลี้ยงสัตว์เลี้ยงในเมนู [C] -> สัตว์เลี้ยง ก่อน');
+        return;
+      }
+      const res = feedPet(player, targetPetId, true);
+      if (res.ok) sound.petFeed();
+      toast(res.msg);
+    } else if (itemId === 'star_scroll') {
+      const res = useStarScroll(player, selectedEquipSlot);
+      sound.pickup(res.ok);
+      toast(res.msg);
     } else if (def.buffAtk && def.buffDuration) {
       if (!removeItemFromInventory(player, itemId, 1)) return;
       player.syrupTimer = def.buffDuration;
@@ -794,32 +984,29 @@ function useItemById(itemId: string): void {
     }
     syncHud(true);
     if (activeWin === 'bag') renderBagModal();
+    if (activeWin === 'equip') renderEquipModal();
     savePlayer();
   }
 }
 
 function usePotion(): void {
-  if (getItemQty(player, 'red_potion') <= 0) {
-    if (getItemQty(player, 'elixir') > 0) {
-      useItemById('elixir');
-    } else {
-      toast('ไม่มียาฟื้นฟูในกระเป๋า');
-    }
-    return;
+  if (getItemQty(player, 'red_potion') > 0) {
+    useItemById('red_potion');
+  } else if (getItemQty(player, 'elixir') > 0) {
+    useItemById('elixir');
+  } else if (getItemQty(player, 'hero_elixir') > 0) {
+    useItemById('hero_elixir');
+  } else if (getItemQty(player, 'mana_potion') > 0) {
+    useItemById('mana_potion');
+  } else {
+    toast('ไม่มียาฟื้นฟูในกระเป๋า');
   }
-  useItemById('red_potion');
 }
 
 function buyPotion(): void {
-  const cost = 10;
-  if (player.coin < cost) {
-    toast('เหรียญไม่พอ (ต้องใช้ 10 Meso)');
-    return;
-  }
-  player.coin -= cost;
-  addItemToInventory(player, 'red_potion', 1, false);
-  sound.pickup(false);
-  toast('ซื้อยาฟื้นฟูสีแดง +1 ขวด');
+  const res = buyShopItem(player, 'red_potion');
+  sound.pickup(res.ok);
+  toast(res.msg);
   syncHud(true);
   if (activeNpc) renderNpcModal(activeNpc);
   savePlayer();
@@ -829,6 +1016,7 @@ function buyPotion(): void {
 function renderEventModal(): void {
   document.getElementById('evTabDaily')!.classList.toggle('active', eventTab === 'daily');
   document.getElementById('evTabMissions')!.classList.toggle('active', eventTab === 'missions');
+  document.getElementById('evTabAchievements')!.classList.toggle('active', eventTab === 'achievements');
 
   const feverBtn = document.getElementById('feverActivateBtn') as HTMLButtonElement;
   const feverDesc = document.getElementById('feverDesc')!;
@@ -897,7 +1085,7 @@ function renderEventModal(): void {
       grid.appendChild(card);
     });
     body.appendChild(grid);
-  } else {
+  } else if (eventTab === 'missions') {
     const list = document.createElement('div');
     list.style.display = 'flex';
     list.style.flexDirection = 'column';
@@ -944,6 +1132,133 @@ function renderEventModal(): void {
       list.appendChild(card);
     });
     body.appendChild(list);
+  } else {
+    // Achievements & Equippable Titles
+    const titleBox = document.createElement('div');
+    titleBox.className = 'gm-section';
+    const titleHead = document.createElement('div');
+    titleHead.className = 'gm-section-title';
+    titleHead.textContent = `ฉายาที่ปลดล็อก (${player.unlockedTitles.length}/${Object.keys(TITLE_DEFS).length}) — คลิกเพื่อสวมใส่รับโบนัส`;
+    titleBox.appendChild(titleHead);
+
+    const titleGrid = document.createElement('div');
+    titleGrid.className = 'sub-grid-2';
+
+    const noneBtn = document.createElement('button');
+    noneBtn.type = 'button';
+    noneBtn.className = `rp-card${!player.activeTitle ? ' active' : ''}`;
+    noneBtn.style.textAlign = 'left';
+    noneBtn.style.cursor = 'pointer';
+    noneBtn.style.color = '#e6f1ff';
+    const nTitle = document.createElement('b');
+    nTitle.textContent = 'ไม่แสดงฉายา';
+    const nDesc = document.createElement('span');
+    nDesc.style.fontSize = '11px';
+    nDesc.style.color = '#9eb8d8';
+    nDesc.textContent = 'ถอดฉายาที่สวมใส่อยู่';
+    noneBtn.append(nTitle, nDesc);
+    noneBtn.onclick = () => {
+      const res = equipTitle(player, null);
+      toast(res.msg);
+      net.sendState(buildLocalWireState(), true, getNetMeta());
+      syncHud(true);
+      renderEventModal();
+      savePlayer();
+    };
+    titleGrid.appendChild(noneBtn);
+
+    Object.values(TITLE_DEFS).forEach((tDef) => {
+      const unlocked = player.unlockedTitles.includes(tDef.id);
+      const isEq = player.activeTitle === tDef.id;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `rp-card${isEq ? ' active' : ''}`;
+      card.style.textAlign = 'left';
+      card.style.cursor = unlocked ? 'pointer' : 'not-allowed';
+      card.style.opacity = unlocked ? '1' : '0.52';
+      card.disabled = !unlocked;
+
+      const tHead = document.createElement('b');
+      tHead.style.color = tDef.color;
+      tHead.style.fontSize = '12px';
+      tHead.textContent = `${tDef.name}${isEq ? ' ✓' : ''}`;
+      const tStat = document.createElement('span');
+      tStat.style.fontSize = '10.5px';
+      tStat.style.color = '#cbe4ff';
+      tStat.textContent = `ATK +${tDef.atkBonus} · DEF +${tDef.defBonus} · HP +${tDef.hpBonus} · CRIT +${Math.round(tDef.critBonus * 100)}%`;
+      const tHint = document.createElement('span');
+      tHint.style.fontSize = '10px';
+      tHint.style.color = '#94b2d6';
+      tHint.textContent = unlocked ? 'คลิกเพื่อสวมใส่' : `ปลดล็อก: ${tDef.desc}`;
+      card.append(tHead, tStat, tHint);
+      card.onclick = () => {
+        const res = equipTitle(player, tDef.id);
+        if (res.ok) sound.pickup(true);
+        toast(res.msg);
+        net.sendState(buildLocalWireState(), true, getNetMeta());
+        syncHud(true);
+        renderEventModal();
+        savePlayer();
+      };
+      titleGrid.appendChild(card);
+    });
+    titleBox.appendChild(titleGrid);
+    body.appendChild(titleBox);
+
+    const achList = document.createElement('div');
+    achList.style.display = 'flex';
+    achList.style.flexDirection = 'column';
+    achList.style.gap = '7px';
+    achList.style.marginTop = '8px';
+
+    ACHIEVEMENT_DEFS.forEach((ach) => {
+      const prog = Math.min(ach.required, getAchievementProgress(player, ach));
+      const claimed = player.claimedAchievements.includes(ach.id);
+      const ready = prog >= ach.required && !claimed;
+      const card = document.createElement('div');
+      card.className = `mission-card${ready ? ' ready' : ''}`;
+
+      const meta = document.createElement('div');
+      meta.className = 'mission-meta';
+      const b = document.createElement('b');
+      b.textContent = ach.title;
+      const p = document.createElement('p');
+      p.textContent = ach.desc;
+      const rw = document.createElement('div');
+      rw.style.fontSize = '11px';
+      rw.style.color = '#ffe285';
+      rw.style.fontWeight = '800';
+      const titleReward = ach.rewardTitleId && TITLE_DEFS[ach.rewardTitleId] ? ` · ฉายา "${TITLE_DEFS[ach.rewardTitleId].name}"` : '';
+      rw.textContent = `${prog}/${ach.required} · ${ach.rewardCoin} Meso · ${ach.rewardXp} EXP${titleReward}`;
+      meta.append(b, p, rw);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = ready ? 'upgrade primary' : 'upgrade';
+      if (claimed) {
+        btn.disabled = true;
+        btn.textContent = 'สำเร็จแล้ว ✓';
+      } else if (ready) {
+        btn.textContent = 'รับรางวัล!';
+        btn.onclick = () => {
+          const res = claimAchievement(player, ach.id);
+          if (res.ok) {
+            sound.levelUp();
+            toast(res.msg);
+            net.sendState(buildLocalWireState(), true, getNetMeta());
+            syncHud(true);
+            renderEventModal();
+            savePlayer();
+          }
+        };
+      } else {
+        btn.disabled = true;
+        btn.textContent = `${prog}/${ach.required}`;
+      }
+      card.append(meta, btn);
+      achList.appendChild(card);
+    });
+    body.appendChild(achList);
   }
 }
 
@@ -953,12 +1268,89 @@ function renderBagModal(): void {
   });
   document.getElementById('bagMeso')!.textContent = String(player.coin);
 
+  const grid = document.getElementById('bagGrid')!;
+  const insp = document.getElementById('bagInspector')!;
+  const forgeView = document.getElementById('bagForgeView')!;
+
+  if (bagTab === 'forge') {
+    grid.style.display = 'none';
+    insp.style.display = 'none';
+    forgeView.style.display = 'flex';
+    forgeView.innerHTML = '';
+
+    CRAFT_RECIPES.forEach((rec) => {
+      const outDef = ITEMS[rec.resultItemId];
+      const check = canCraftRecipe(player, rec);
+      const card = document.createElement('div');
+      card.className = `mission-card${check.ok ? ' ready' : ''}`;
+
+      const left = document.createElement('div');
+      left.style.display = 'flex';
+      left.style.alignItems = 'center';
+      left.style.gap = '10px';
+      left.style.flex = '1';
+      left.style.minWidth = '0';
+
+      const iconBox = document.createElement('div');
+      iconBox.className = 'insp-icon';
+      iconBox.innerHTML = getItemSvg(outDef?.iconKey || 'sword_maple');
+
+      const meta = document.createElement('div');
+      meta.className = 'mission-meta';
+      const title = document.createElement('b');
+      title.textContent = `${outDef?.name || rec.resultItemId}${rec.resultQty > 1 ? ` x${rec.resultQty}` : ''} (Lv.${rec.reqLv}+)`;
+      const desc = document.createElement('p');
+      desc.textContent = rec.desc;
+
+      const matRow = document.createElement('div');
+      matRow.style.display = 'flex';
+      matRow.style.flexWrap = 'wrap';
+      matRow.style.gap = '4px';
+
+      rec.materials.forEach((m) => {
+        const have = getItemQty(player, m.itemId);
+        const chip = document.createElement('span');
+        chip.className = `mat-chip ${have >= m.qty ? 'ok' : 'miss'}`;
+        chip.textContent = `${ITEMS[m.itemId]?.name || m.itemId} ${have}/${m.qty}`;
+        matRow.appendChild(chip);
+      });
+      const coinChip = document.createElement('span');
+      coinChip.className = `mat-chip ${player.coin >= rec.coinCost ? 'ok' : 'miss'}`;
+      coinChip.textContent = `${rec.coinCost} Meso`;
+      matRow.appendChild(coinChip);
+
+      meta.append(title, desc, matRow);
+      left.append(iconBox, meta);
+
+      const craftBtn = document.createElement('button');
+      craftBtn.type = 'button';
+      craftBtn.className = check.ok ? 'upgrade primary' : 'upgrade';
+      craftBtn.disabled = !check.ok;
+      craftBtn.textContent = check.ok ? 'หลอมสร้าง!' : check.reason || 'ไม่พอ';
+      craftBtn.onclick = () => {
+        const res = craftRecipe(player, rec.id);
+        if (res.ok) sound.craft();
+        toast(res.msg);
+        syncHud(true);
+        renderBagModal();
+        savePlayer();
+      };
+
+      card.append(left, craftBtn);
+      forgeView.appendChild(card);
+    });
+    return;
+  }
+
+  grid.style.display = 'grid';
+  insp.style.display = 'flex';
+  forgeView.style.display = 'none';
+
   const itemsInTab = player.inventory.filter((entry) => ITEMS[entry.itemId]?.category === bagTab);
   if (!itemsInTab.some((e) => e.itemId === selectedBagItemId)) {
     selectedBagItemId = itemsInTab[0]?.itemId || null;
   }
 
-  const grid = document.getElementById('bagGrid')!;
   grid.innerHTML = '';
 
   const minSlots = Math.max(12, Math.ceil(itemsInTab.length / 6) * 6);
@@ -983,7 +1375,6 @@ function renderBagModal(): void {
     grid.appendChild(slot);
   }
 
-  const insp = document.getElementById('bagInspector')!;
   insp.innerHTML = '';
 
   if (selectedBagItemId && ITEMS[selectedBagItemId]) {
@@ -1065,134 +1456,382 @@ function renderBagModal(): void {
 }
 
 function renderEquipModal(): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-equip-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.equipTab === equipTab);
+  });
   const body = document.getElementById('equipBody')!;
   body.innerHTML = '';
 
   const stats = computeEffectiveStats(player);
-  const layout = document.createElement('div');
-  layout.className = 'equip-layout';
 
-  const slotsCol = document.createElement('div');
-  slotsCol.style.display = 'flex';
-  slotsCol.style.flexDirection = 'column';
-  slotsCol.style.gap = '8px';
+  if (equipTab === 'gear') {
+    const layout = document.createElement('div');
+    layout.className = 'equip-layout';
 
-  const grid = document.createElement('div');
-  grid.className = 'equip-slots-grid';
-  const slotLabels: { slot: EquipSlot; label: string }[] = [
-    { slot: 'weapon', label: 'อาวุธ (Weapon)' },
-    { slot: 'armor', label: 'ชุดเกราะ (Armor)' },
-    { slot: 'badge', label: 'ตราสัญลักษณ์ (Badge)' },
-    { slot: 'ring', label: 'แหวน (Ring)' },
-  ];
+    const slotsCol = document.createElement('div');
+    slotsCol.style.display = 'flex';
+    slotsCol.style.flexDirection = 'column';
+    slotsCol.style.gap = '8px';
 
-  slotLabels.forEach(({ slot, label }) => {
-    const itemId = player.equipped[slot];
-    const def = itemId ? ITEMS[itemId] : null;
-    const stars = itemId ? player.starLevels[itemId] ?? 0 : 0;
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = `eq-slot${selectedEquipSlot === slot ? ' selected' : ''}`;
-    card.innerHTML = `
-      <small>${label}</small>
-      ${def ? getItemSvg(def.iconKey) : '<div style="width:34px;height:34px;border:1px dashed #4a6385;border-radius:8px"></div>'}
-      <b>${def ? `${def.name}${stars > 0 ? ` ★${stars}` : ''}` : 'ว่าง'}</b>
-    `;
-    card.onclick = () => {
-      selectedEquipSlot = slot;
-      renderEquipModal();
-    };
-    grid.appendChild(card);
-  });
-  slotsCol.appendChild(grid);
+    const grid = document.createElement('div');
+    grid.className = 'equip-slots-grid';
+    const slotLabels: { slot: EquipSlot; label: string }[] = [
+      { slot: 'weapon', label: 'อาวุธ (Weapon)' },
+      { slot: 'armor', label: 'ชุดเกราะ (Armor)' },
+      { slot: 'badge', label: 'ตราสัญลักษณ์ (Badge)' },
+      { slot: 'ring', label: 'แหวน (Ring)' },
+    ];
 
-  const selItemId = player.equipped[selectedEquipSlot];
-  const selStars = selItemId ? player.starLevels[selItemId] ?? 0 : 0;
-  const sfCost = getStarForceCost(selStars);
+    slotLabels.forEach(({ slot, label }) => {
+      const itemId = player.equipped[slot];
+      const def = itemId ? ITEMS[itemId] : null;
+      const stars = itemId ? player.starLevels[itemId] ?? 0 : 0;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `eq-slot${selectedEquipSlot === slot ? ' selected' : ''}`;
+      card.innerHTML = `
+        <small>${label}</small>
+        ${def ? getItemSvg(def.iconKey) : '<div style="width:34px;height:34px;border:1px dashed #4a6385;border-radius:8px"></div>'}
+        <b>${def ? `${def.name}${stars > 0 ? ` ★${stars}` : ''}` : 'ว่าง'}</b>
+      `;
+      card.onclick = () => {
+        selectedEquipSlot = slot;
+        renderEquipModal();
+      };
+      grid.appendChild(card);
+    });
+    slotsCol.appendChild(grid);
 
-  const sfRow = document.createElement('div');
-  sfRow.style.display = 'flex';
-  sfRow.style.gap = '6px';
+    const selItemId = player.equipped[selectedEquipSlot];
+    const selStars = selItemId ? player.starLevels[selItemId] ?? 0 : 0;
+    const sfCost = getStarForceCost(selStars);
 
-  const sfBtn = document.createElement('button');
-  sfBtn.type = 'button';
-  sfBtn.className = 'upgrade primary';
-  sfBtn.style.flex = '1';
-  sfBtn.disabled = !selItemId || selStars >= 10;
-  sfBtn.textContent = selItemId
-    ? selStars >= 10
-      ? 'Star Force สูงสุด 10★'
-      : `ตีบวก Star Force (${sfCost} Meso)`
-    : 'เลือกช่องที่มีอุปกรณ์';
-  sfBtn.onclick = () => {
-    const res = starForceSlot(player, selectedEquipSlot);
-    sound.pickup(res.ok);
-    toast(res.msg);
-    syncHud(true);
-    renderEquipModal();
-    savePlayer();
-  };
-  sfRow.appendChild(sfBtn);
+    const sfRow = document.createElement('div');
+    sfRow.style.display = 'flex';
+    sfRow.style.gap = '6px';
+    sfRow.style.flexWrap = 'wrap';
 
-  if (selItemId) {
-    const unBtn = document.createElement('button');
-    unBtn.type = 'button';
-    unBtn.className = 'upgrade';
-    unBtn.textContent = 'ถอด';
-    unBtn.onclick = () => {
-      const res = unequipSlot(player, selectedEquipSlot);
+    const sfBtn = document.createElement('button');
+    sfBtn.type = 'button';
+    sfBtn.className = 'upgrade primary';
+    sfBtn.style.flex = '1';
+    sfBtn.disabled = !selItemId || selStars >= MAX_STAR_FORCE;
+    sfBtn.textContent = selItemId
+      ? selStars >= MAX_STAR_FORCE
+        ? `Star Force สูงสุด ${MAX_STAR_FORCE}★`
+        : `ตีบวก Star Force (${sfCost} Meso)`
+      : 'เลือกช่องที่มีอุปกรณ์';
+    sfBtn.onclick = () => {
+      const res = starForceSlot(player, selectedEquipSlot);
+      sound.pickup(res.ok);
       toast(res.msg);
       syncHud(true);
       renderEquipModal();
       savePlayer();
     };
-    sfRow.appendChild(unBtn);
+    sfRow.appendChild(sfBtn);
+
+    const scrollQty = getItemQty(player, 'star_scroll');
+    if (scrollQty > 0 && selItemId && selStars < MAX_STAR_FORCE) {
+      const scrBtn = document.createElement('button');
+      scrBtn.type = 'button';
+      scrBtn.className = 'upgrade';
+      scrBtn.textContent = `ใช้คัมภีร์ ★ (${scrollQty})`;
+      scrBtn.onclick = () => {
+        const res = useStarScroll(player, selectedEquipSlot);
+        sound.levelUp();
+        toast(res.msg);
+        syncHud(true);
+        renderEquipModal();
+        savePlayer();
+      };
+      sfRow.appendChild(scrBtn);
+    }
+
+    if (selItemId) {
+      const unBtn = document.createElement('button');
+      unBtn.type = 'button';
+      unBtn.className = 'upgrade';
+      unBtn.textContent = 'ถอด';
+      unBtn.onclick = () => {
+        const res = unequipSlot(player, selectedEquipSlot);
+        toast(res.msg);
+        syncHud(true);
+        renderEquipModal();
+        savePlayer();
+      };
+      sfRow.appendChild(unBtn);
+    }
+    slotsCol.appendChild(sfRow);
+    layout.appendChild(slotsCol);
+
+    const right = document.createElement('div');
+    right.className = 'stat-sheet';
+    right.innerHTML = `
+      <div style="font-weight:900;color:#ffe38a;margin-bottom:2px">ข้อมูลตัวละคร (พลังรบ ${computePowerScore(player)} · Meso: ${player.coin})</div>
+      <div class="stat-row"><span>คลาสอาชีพ</span><b>${getAdventurerClass(player.lv, player.job)}</b></div>
+      <div class="stat-row"><span>พลังโจมตี (ATK)</span><b>${stats.atk} <small style="color:#8cdbff">(${player.atk}+${stats.gearAtk}${stats.buffAtk ? `+${stats.buffAtk}` : ''})</small></b></div>
+      <div class="stat-row"><span>พลังป้องกัน (DEF)</span><b>${stats.def} <small style="color:#8cdbff">(${player.def}+${stats.gearDef})</small></b></div>
+      <div class="stat-row"><span>พลังชีวิต / มานา</span><b>${stats.maxHp} HP / ${stats.maxMp} MP</b></div>
+      <div class="stat-row"><span>คริติคอล / โบนัส Meso</span><b>${Math.round(stats.critChance * 100)}% / x${stats.mesoMult.toFixed(2)}</b></div>
+    `;
+
+    const trainRow = document.createElement('div');
+    trainRow.style.display = 'flex';
+    trainRow.style.gap = '6px';
+    trainRow.style.marginTop = '4px';
+
+    const tAtk = document.createElement('button');
+    tAtk.type = 'button';
+    tAtk.className = 'upgrade';
+    tAtk.style.flex = '1';
+    tAtk.textContent = `+2 ATK (${getAtkCost()})`;
+    tAtk.onclick = () => upgradeStat('atk');
+
+    const tDef = document.createElement('button');
+    tDef.type = 'button';
+    tDef.className = 'upgrade';
+    tDef.style.flex = '1';
+    tDef.textContent = `+1 DEF (${getDefCost()})`;
+    tDef.onclick = () => upgradeStat('def');
+
+    const tHp = document.createElement('button');
+    tHp.type = 'button';
+    tHp.className = 'upgrade';
+    tHp.style.flex = '1';
+    tHp.textContent = `+20 HP (${getHpCost()})`;
+    tHp.onclick = () => upgradeStat('hp');
+
+    trainRow.append(tAtk, tDef, tHp);
+    right.appendChild(trainRow);
+    layout.appendChild(right);
+    body.appendChild(layout);
+    return;
   }
-  slotsCol.appendChild(sfRow);
-  layout.appendChild(slotsCol);
 
-  // Right Stat Sheet + Meso Training
-  const right = document.createElement('div');
-  right.className = 'stat-sheet';
-  right.innerHTML = `
-    <div style="font-weight:900;color:#ffe38a;margin-bottom:2px">ข้อมูลตัวละคร (Meso: ${player.coin})</div>
-    <div class="stat-row"><span>คลาส</span><b>${getAdventurerClass(player.lv)}</b></div>
-    <div class="stat-row"><span>พลังโจมตี (ATK)</span><b>${stats.atk} <small style="color:#8cdbff">(${player.atk}+${stats.gearAtk}${stats.buffAtk ? `+${stats.buffAtk}` : ''})</small></b></div>
-    <div class="stat-row"><span>พลังป้องกัน (DEF)</span><b>${stats.def} <small style="color:#8cdbff">(${player.def}+${stats.gearDef})</small></b></div>
-    <div class="stat-row"><span>พลังชีวิตสูงสุด</span><b>${stats.maxHp} <small style="color:#8cdbff">(${player.maxHp}+${stats.gearHp})</small></b></div>
-    <div class="stat-row"><span>โอกาสคริติคอล</span><b>${Math.round(stats.critChance * 100)}%</b></div>
-  `;
+  if (equipTab === 'ap') {
+    const head = document.createElement('div');
+    head.className = 'rp-card active';
+    const row = document.createElement('div');
+    row.className = 'rp-card-row';
+    const info = document.createElement('div');
+    info.innerHTML = `<b style="color:#ffe38a;font-size:13px">แต้มสถานะคงเหลือ: ${player.ap} AP</b><div style="font-size:11px;color:#b8d4f5">รับ +5 AP ทุกครั้งที่เลเวลอัป</div>`;
+    const rstBtn = document.createElement('button');
+    rstBtn.type = 'button';
+    rstBtn.className = 'upgrade';
+    rstBtn.textContent = 'รีเซ็ต AP (200 Meso)';
+    rstBtn.onclick = () => {
+      const res = resetApStats(player, 200);
+      toast(res.msg);
+      syncHud(true);
+      renderEquipModal();
+      savePlayer();
+    };
+    row.append(info, rstBtn);
+    head.appendChild(row);
+    body.appendChild(head);
 
-  const trainRow = document.createElement('div');
-  trainRow.style.display = 'flex';
-  trainRow.style.gap = '6px';
-  trainRow.style.marginTop = '4px';
+    const apMeta: { key: StatKey; title: string; effect: string }[] = [
+      { key: 'str', title: 'STR (พละกำลัง)', effect: '+2 ATK ต่อ 1 แต้ม' },
+      { key: 'dex', title: 'DEX (ความคล่องตัว)', effect: '+1 ATK, +1% CRIT, +1.5 Speed ต่อ 1 แต้ม' },
+      { key: 'vit', title: 'VIT (ความอึด)', effect: '+12 MaxHP, +0.5 DEF ต่อ 1 แต้ม' },
+      { key: 'luk', title: 'LUK (โชคลาภ)', effect: '+2% CRIT, +2% โบนัส Meso ต่อ 1 แต้ม' },
+    ];
+    apMeta.forEach((st) => {
+      const apRow = document.createElement('div');
+      apRow.className = 'ap-row';
+      const val = player.stats[st.key] || 0;
+      const metaDiv = document.createElement('div');
+      metaDiv.innerHTML = `<b style="color:#ffe38a;font-size:12.5px">${st.title}: <span style="color:#85e8ff">${val}</span></b><div style="font-size:11px;color:#b8d4f5">${st.effect}</div>`;
+      const plusBtn = document.createElement('button');
+      plusBtn.type = 'button';
+      plusBtn.className = 'upgrade primary';
+      plusBtn.disabled = player.ap <= 0;
+      plusBtn.textContent = '+1';
+      plusBtn.onclick = () => {
+        const res = allocateApStat(player, st.key);
+        if (res.ok) sound.pickup(false);
+        toast(res.msg);
+        syncHud(true);
+        renderEquipModal();
+        savePlayer();
+      };
+      apRow.append(metaDiv, plusBtn);
+      body.appendChild(apRow);
+    });
+    return;
+  }
 
-  const tAtk = document.createElement('button');
-  tAtk.type = 'button';
-  tAtk.className = 'upgrade';
-  tAtk.style.flex = '1';
-  tAtk.textContent = `+2 ATK (${getAtkCost()})`;
-  tAtk.onclick = () => upgradeStat('atk');
+  if (equipTab === 'class') {
+    const jobSec = document.createElement('div');
+    jobSec.className = 'gm-section';
+    const jTitle = document.createElement('div');
+    jTitle.className = 'gm-section-title';
+    jTitle.textContent = `สายอาชีพ (Job Advancement) — คลาสปัจจุบัน: ${JOB_DEFS[player.job].thaiName}`;
+    jobSec.appendChild(jTitle);
 
-  const tDef = document.createElement('button');
-  tDef.type = 'button';
-  tDef.className = 'upgrade';
-  tDef.style.flex = '1';
-  tDef.textContent = `+1 DEF (${getDefCost()})`;
-  tDef.onclick = () => upgradeStat('def');
+    const jGrid = document.createElement('div');
+    jGrid.className = 'sub-grid-2';
+    (['beginner', 'warrior', 'ranger', 'mage'] as JobId[]).forEach((jid) => {
+      const def = JOB_DEFS[jid];
+      const active = player.job === jid;
+      const card = document.createElement('div');
+      card.className = `rp-card${active ? ' active' : ''}`;
+      card.innerHTML = `
+        <b style="color:${def.accentColor};font-size:12.5px">${def.thaiName}${active ? ' ✓' : ''}</b>
+        <span style="font-size:10.5px;color:#c7dcf5">${def.desc}</span>
+      `;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = active ? 'upgrade' : 'upgrade primary';
+      btn.disabled = active || player.lv < def.reqLv;
+      btn.textContent = active ? 'สายปัจจุบัน' : player.lv < def.reqLv ? `ต้องการ Lv.${def.reqLv}` : 'เปลี่ยนสายอาชีพ';
+      btn.onclick = () => {
+        const res = chooseJob(player, jid);
+        if (res.ok) sound.levelUp();
+        toast(res.msg);
+        net.sendState(buildLocalWireState(), true, getNetMeta());
+        syncHud(true);
+        renderEquipModal();
+        savePlayer();
+      };
+      card.appendChild(btn);
+      jGrid.appendChild(card);
+    });
+    jobSec.appendChild(jGrid);
+    body.appendChild(jobSec);
 
-  const tHp = document.createElement('button');
-  tHp.type = 'button';
-  tHp.className = 'upgrade';
-  tHp.style.flex = '1';
-  tHp.textContent = `+20 HP (${getHpCost()})`;
-  tHp.onclick = () => upgradeStat('hp');
+    const spSec = document.createElement('div');
+    spSec.className = 'gm-section';
+    const spHead = document.createElement('div');
+    spHead.className = 'gm-section-title';
+    spHead.textContent = `สกิลและการอัปเกรด (แต้ม SP คงเหลือ: ${player.sp})`;
+    spSec.appendChild(spHead);
 
-  trainRow.append(tAtk, tDef, tHp);
-  right.appendChild(trainRow);
-  layout.appendChild(right);
-  body.appendChild(layout);
+    SKILL_DEFS.forEach((sk) => {
+      const curLv = player.skillLevels[sk.key] ?? 0;
+      const info = getSkillInfo(player, sk.key);
+      const row = document.createElement('div');
+      row.className = 'ap-row';
+      const metaDiv = document.createElement('div');
+      metaDiv.innerHTML = `
+        <b style="color:#ffe38a;font-size:12px">[${sk.hotkey}] ${sk.key === 'ultimate' ? info.label : sk.name} (Lv.${curLv}/${sk.maxLv})</b>
+        <div style="font-size:10.5px;color:#b8d4f5">${sk.desc}${info.mpCost > 0 ? ` · ใช้ ${info.mpCost} MP · CD ${info.cooldown.toFixed(1)}s` : ''}</div>
+      `;
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'upgrade primary';
+      upBtn.disabled = player.sp <= 0 || curLv >= sk.maxLv;
+      upBtn.textContent = curLv >= sk.maxLv ? 'MAX' : 'อัป +1 SP';
+      upBtn.onclick = () => {
+        const res = upgradeSkill(player, sk.key as SkillKey);
+        if (res.ok) sound.levelUp();
+        toast(res.msg);
+        syncHud(true);
+        renderEquipModal();
+        savePlayer();
+      };
+      row.append(metaDiv, upBtn);
+      spSec.appendChild(row);
+    });
+    body.appendChild(spSec);
+    return;
+  }
+
+  // Pet Tab
+  const snackCount = getItemQty(player, 'pet_snack');
+  const petHeader = document.createElement('div');
+  petHeader.className = 'rp-card active';
+  petHeader.innerHTML = `<b style="color:#ffe38a;font-size:12.5px">สัตว์เลี้ยงคู่หู (Auto-Loot &amp; โบนัสสเตตัส)</b><div style="font-size:11px;color:#cbe4ff">สัตว์เลี้ยงจะวิ่งตามเก็บไอเทมดรอปให้อัตโนมัติ! ขนมสัตว์เลี้ยงที่มี: <b>${snackCount}</b> ชิ้น</div>`;
+  body.appendChild(petHeader);
+
+  const petGrid = document.createElement('div');
+  petGrid.className = 'sub-grid-2';
+  Object.values(PET_DEFS).forEach((pDef) => {
+    const owned = player.pets.find((pt) => pt.id === pDef.id);
+    const isEq = player.equippedPet === pDef.id;
+    const card = document.createElement('div');
+    card.className = `rp-card${isEq ? ' active' : ''}`;
+
+    const topRow = document.createElement('div');
+    topRow.style.display = 'flex';
+    topRow.style.alignItems = 'center';
+    topRow.style.gap = '8px';
+    const swatch = document.createElement('div');
+    swatch.className = 'pet-swatch';
+    swatch.style.background = pDef.colorPrimary;
+    swatch.style.color = '#0b1526';
+    swatch.textContent = owned ? `Lv.${owned.lv}` : 'PET';
+
+    const txt = document.createElement('div');
+    txt.innerHTML = `<b style="color:#ffe38a;font-size:12px">${pDef.name}</b><div style="font-size:10.5px;color:#9ed7ff">ATK+${pDef.atkBonus} · HP+${pDef.hpBonus} · Meso+${pDef.mesoBonusPct}% · รัศมี ${pDef.baseLootRadius}px</div>`;
+    topRow.append(swatch, txt);
+
+    const desc = document.createElement('div');
+    desc.style.fontSize = '10.5px';
+    desc.style.color = '#c5daf2';
+    desc.textContent = owned
+      ? owned.lv >= 10
+        ? `${pDef.desc} (Lv.10 MAX!)`
+        : `${pDef.desc} (EXP ${owned.xp}/${petNeedXp(owned.lv)})`
+      : pDef.desc;
+
+    const btnRow = document.createElement('div');
+    btnRow.style.display = 'flex';
+    btnRow.style.gap = '5px';
+
+    if (!owned) {
+      const buyBtn = document.createElement('button');
+      buyBtn.type = 'button';
+      buyBtn.className = 'upgrade primary';
+      buyBtn.style.flex = '1';
+      buyBtn.disabled = player.coin < pDef.costCoin;
+      buyBtn.textContent = `รับเลี้ยง (${pDef.costCoin} Meso)`;
+      buyBtn.onclick = () => {
+        const res = adoptPet(player, pDef.id);
+        if (res.ok) sound.petFeed();
+        toast(res.msg);
+        net.sendState(buildLocalWireState(), true, getNetMeta());
+        syncHud(true);
+        renderEquipModal();
+        savePlayer();
+      };
+      btnRow.appendChild(buyBtn);
+    } else {
+      const eqBtn = document.createElement('button');
+      eqBtn.type = 'button';
+      eqBtn.className = isEq ? 'upgrade' : 'upgrade primary';
+      eqBtn.style.flex = '1';
+      eqBtn.textContent = isEq ? 'พักสัตว์เลี้ยง' : 'เรียกใช้งาน';
+      eqBtn.onclick = () => {
+        const res = equipPet(player, isEq ? null : pDef.id);
+        toast(res.msg);
+        net.sendState(buildLocalWireState(), true, getNetMeta());
+        syncHud(true);
+        renderEquipModal();
+        savePlayer();
+      };
+
+      const feedBtn = document.createElement('button');
+      feedBtn.type = 'button';
+      feedBtn.className = 'upgrade';
+      feedBtn.disabled = owned.lv >= 10;
+      feedBtn.textContent = owned.lv >= 10 ? 'MAX' : snackCount > 0 ? 'ป้อนขนม' : 'ให้อาหาร (30)';
+      feedBtn.onclick = () => {
+        const res = feedPet(player, pDef.id, true);
+        if (res.ok) sound.petFeed();
+        toast(res.msg);
+        syncHud(true);
+        renderEquipModal();
+        savePlayer();
+      };
+      btnRow.append(eqBtn, feedBtn);
+    }
+
+    card.append(topRow, desc, btnRow);
+    petGrid.appendChild(card);
+  });
+  body.appendChild(petGrid);
 }
 
 function renderQuestModal(): void {
@@ -1371,10 +2010,199 @@ function renderAuthContainers(): void {
   }
 }
 
+async function refreshLeaderboard(): Promise<void> {
+  leaderboardLoading = true;
+  if (activeWin === 'online' && onlineTab === 'leaderboard') renderOnlineModal();
+  const merged = new Map<string, LeaderboardEntry>();
+  const addEntry = (e: LeaderboardEntry) => {
+    const key = e.uid || e.displayName;
+    const prev = merged.get(key);
+    if (!prev || e.powerScore > prev.powerScore) {
+      merged.set(key, e);
+    }
+  };
+  try {
+    const res = await fetch('/api/leaderboard');
+    if (res.ok) {
+      const json = (await res.json()) as { entries?: LeaderboardEntry[] };
+      if (Array.isArray(json.entries)) json.entries.forEach(addEntry);
+    }
+  } catch {
+    // ignore fetch failures
+  }
+  try {
+    const cloudEntries = await fetchTopLeaderboard(20);
+    cloudEntries.forEach(addEntry);
+  } catch {
+    // ignore firestore errors
+  }
+  // Always include self locally so solo/guest sees current standing
+  addEntry({
+    uid: currentAuthUser?.uid || `local_${net.getSelfId() || 'hero'}`,
+    displayName: getCurrentPlayerName(),
+    job: player.job,
+    lv: player.lv,
+    powerScore: computePowerScore(player),
+    bossKills: player.bossKills,
+    bestArenaWave: player.bestArenaWave,
+    activeTitle: player.activeTitle,
+    isGm: isCurrentUserGm(),
+  });
+  leaderboardEntries = Array.from(merged.values())
+    .sort((a, b) => b.powerScore - a.powerScore || b.lv - a.lv)
+    .slice(0, 20);
+  leaderboardLoading = false;
+  if (activeWin === 'online' && onlineTab === 'leaderboard') renderOnlineModal();
+}
+
 function renderOnlineModal(): void {
   const bar = document.getElementById('onlineAccountBar');
   if (bar) populateAuthContainer(bar, true);
 
+  document.querySelectorAll<HTMLButtonElement>('[data-online-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.onlineTab === onlineTab);
+  });
+
+  const chatView = document.getElementById('onlineChatView')!;
+  const partyView = document.getElementById('onlinePartyView')!;
+  const lbView = document.getElementById('onlineLeaderboardView')!;
+
+  chatView.style.display = onlineTab === 'chat' ? 'grid' : 'none';
+  partyView.style.display = onlineTab === 'party' ? 'flex' : 'none';
+  lbView.style.display = onlineTab === 'leaderboard' ? 'flex' : 'none';
+
+  const chToggle = document.getElementById('chatChannelToggle');
+  if (chToggle) {
+    chToggle.textContent = chatChannel === 'party' && net.party ? 'ช่อง: ปาร์ตี้' : 'ช่อง: แมพ';
+  }
+
+  if (onlineTab === 'party') {
+    partyView.style.flexDirection = 'column';
+    partyView.style.gap = '8px';
+    partyView.innerHTML = '';
+
+    const box = document.createElement('div');
+    box.className = 'gm-section';
+    const title = document.createElement('div');
+    title.className = 'gm-section-title';
+    title.textContent = net.party
+      ? `ปาร์ตี้ของคุณ [รหัส: ${net.party.code}] (${net.party.members.length}/4 คน · Co-op +10% EXP/เพื่อนในแมพ)`
+      : 'ยังไม่ได้เข้าร่วมปาร์ตี้ (ตั้งปาร์ตี้รับโบนัส +10% EXP ต่อเพื่อนร่วมแมพ!)';
+    box.appendChild(title);
+
+    if (!net.party) {
+      const createBtn = document.createElement('button');
+      createBtn.type = 'button';
+      createBtn.className = 'upgrade primary';
+      createBtn.textContent = 'สร้างปาร์ตี้ใหม่';
+      createBtn.onclick = () => {
+        net.createParty();
+        toast('สร้างปาร์ตี้แล้ว! แชร์รหัสให้เพื่อนหรือกดเชิญจากรายชื่อผู้เล่น');
+      };
+
+      const joinForm = document.createElement('form');
+      joinForm.className = 'chat-form';
+      const codeInput = document.createElement('input');
+      codeInput.type = 'text';
+      codeInput.maxLength = 12;
+      codeInput.className = 'chat-input';
+      codeInput.placeholder = 'กรอกรหัสปาร์ตี้เพื่อเข้าร่วม (เช่น P1234)';
+      const joinBtn = document.createElement('button');
+      joinBtn.type = 'submit';
+      joinBtn.className = 'upgrade';
+      joinBtn.textContent = 'เข้าร่วม';
+      joinForm.onsubmit = (ev) => {
+        ev.preventDefault();
+        if (net.joinParty(codeInput.value)) {
+          toast('ส่งคำขอเข้าร่วมปาร์ตี้แล้ว');
+        }
+      };
+      joinForm.append(codeInput, joinBtn);
+      box.append(createBtn, joinForm);
+    } else {
+      const mList = document.createElement('div');
+      mList.className = 'online-list-box';
+      net.party.members.forEach((m) => {
+        const row = document.createElement('div');
+        row.className = 'online-player-row';
+        const left = document.createElement('span');
+        left.textContent = `${m.id === net.party!.leaderId ? '👑 ' : ''}${m.name}`;
+        left.style.color = '#ffe594';
+        const right = document.createElement('span');
+        right.textContent = `Lv.${m.lv} · ${MAPS[m.mapId]?.name || m.mapId}`;
+        right.style.color = '#9be8ff';
+        row.append(left, right);
+        mList.appendChild(row);
+      });
+      const leaveBtn = document.createElement('button');
+      leaveBtn.type = 'button';
+      leaveBtn.className = 'upgrade';
+      leaveBtn.textContent = 'ออกจากปาร์ตี้';
+      leaveBtn.onclick = () => {
+        net.leaveParty();
+        toast('ออกจากปาร์ตี้แล้ว');
+      };
+      box.append(mList, leaveBtn);
+    }
+    partyView.appendChild(box);
+    return;
+  }
+
+  if (onlineTab === 'leaderboard') {
+    lbView.style.flexDirection = 'column';
+    lbView.style.gap = '7px';
+    lbView.innerHTML = '';
+
+    const topRow = document.createElement('div');
+    topRow.className = 'rp-card-row';
+    const lbl = document.createElement('span');
+    lbl.style.fontSize = '12px';
+    lbl.style.fontWeight = '900';
+    lbl.style.color = '#ffe38a';
+    lbl.textContent = leaderboardLoading ? 'กำลังโหลดอันดับพลัง...' : `ทำเนียบผู้กล้า Top ${leaderboardEntries.length}`;
+    const refBtn = document.createElement('button');
+    refBtn.type = 'button';
+    refBtn.className = 'upgrade';
+    refBtn.style.padding = '4px 10px';
+    refBtn.style.fontSize = '11px';
+    refBtn.textContent = 'รีเฟรช';
+    refBtn.onclick = () => void refreshLeaderboard();
+    topRow.append(lbl, refBtn);
+    lbView.appendChild(topRow);
+
+    const list = document.createElement('div');
+    list.className = 'rank-list';
+    leaderboardEntries.forEach((entry, idx) => {
+      const row = document.createElement('div');
+      row.className = `rank-row${idx === 0 ? ' top1' : idx === 1 ? ' top2' : idx === 2 ? ' top3' : ''}`;
+      const rankEl = document.createElement('b');
+      rankEl.style.color = idx === 0 ? '#ffd659' : idx === 1 ? '#b8dcff' : '#e69d67';
+      rankEl.textContent = `#${idx + 1}`;
+
+      const info = document.createElement('div');
+      const nameB = document.createElement('b');
+      nameB.style.color = entry.isGm ? '#ffd659' : '#eef6ff';
+      const titleTag = entry.activeTitle && TITLE_DEFS[entry.activeTitle] ? `[${TITLE_DEFS[entry.activeTitle].name}] ` : '';
+      nameB.textContent = `${entry.isGm ? '[GM] ' : ''}${titleTag}${entry.displayName}`;
+      const sub = document.createElement('div');
+      sub.style.fontSize = '10.5px';
+      sub.style.color = '#9ec0e6';
+      const jobName = JOB_DEFS[entry.job]?.name || 'Beginner';
+      sub.textContent = `Lv.${entry.lv} ${jobName} · Boss ${entry.bossKills} · Arena W${entry.bestArenaWave}`;
+      info.append(nameB, sub);
+
+      const scoreEl = document.createElement('b');
+      scoreEl.style.color = '#8ef5cf';
+      scoreEl.textContent = `${entry.powerScore} CP`;
+
+      row.append(rankEl, info, scoreEl);
+      list.appendChild(row);
+    });
+    lbView.appendChild(list);
+    return;
+  }
+
+  // Default Chat & Online Players view
   const map = MAPS[player.mapId];
   const peersInMap = filterPlayersInMap(net.remotePlayers.values(), player.mapId, net.getSelfId() || undefined);
   const titleEl = document.getElementById('onlineMapListTitle');
@@ -1415,11 +2243,31 @@ function renderOnlineModal(): void {
         left.textContent = `${rp.isGm ? '[GM] ' : rp.isGmail ? '● ' : ''}${rp.name}`;
         left.style.color = rp.isGm ? '#ffd659' : rp.isGmail ? '#7de8ff' : '#e6f1ff';
         left.style.fontWeight = '700';
+
+        const rightWrap = document.createElement('div');
+        rightWrap.style.display = 'flex';
+        rightWrap.style.alignItems = 'center';
+        rightWrap.style.gap = '4px';
         const right = document.createElement('span');
-        right.textContent = `Lv.${rp.lv} · ${rp.cls}`;
+        right.textContent = `Lv.${rp.lv}`;
         right.style.color = '#a8cbe8';
         right.style.fontSize = '10.5px';
-        row.append(left, right);
+        rightWrap.appendChild(right);
+
+        const invBtn = document.createElement('button');
+        invBtn.type = 'button';
+        invBtn.className = 'map-pill-btn';
+        invBtn.style.fontSize = '9.5px';
+        invBtn.style.padding = '1px 5px';
+        invBtn.textContent = '+ปาร์ตี้';
+        invBtn.onclick = () => {
+          if (!net.party) net.createParty();
+          net.inviteToParty(rp.id);
+          toast(`ส่งคำเชิญปาร์ตี้ให้ ${rp.name} แล้ว`);
+        };
+        rightWrap.appendChild(invBtn);
+
+        row.append(left, rightWrap);
         listEl.appendChild(row);
       }
     }
@@ -1442,15 +2290,17 @@ function renderOnlineModal(): void {
       const emptyChat = document.createElement('div');
       emptyChat.style.color = '#86a2c4';
       emptyChat.style.fontSize = '11.5px';
-      emptyChat.textContent = 'ยังไม่มีข้อความในแมพนี้ พิมพ์ทักทายเพื่อนด้านล่างได้เลย!';
+      emptyChat.textContent = 'ยังไม่มีข้อความ พิมพ์ทักทายเพื่อนด้านล่างได้เลย!';
       chatBox.appendChild(emptyChat);
     } else {
       for (const c of chatHistory) {
         const line = document.createElement('div');
         line.className = 'chat-msg';
         const who = document.createElement('b');
-        who.textContent = `${c.isGm && !c.name.startsWith('[GM') ? '[GM] ' : ''}${c.name}: `;
+        const chTag = c.channel === 'party' ? '[ปาร์ตี้] ' : '';
+        who.textContent = `${chTag}${c.isGm && !c.name.startsWith('[GM') ? '[GM] ' : ''}${c.name}: `;
         if (c.isGm) who.style.color = '#ffd659';
+        else if (c.channel === 'party') who.style.color = '#8ef5cf';
         const body = document.createElement('span');
         body.textContent = c.text;
         line.append(who, body);
@@ -1513,12 +2363,16 @@ function renderGmModal(): void {
       player.lv = Math.min(999, player.lv + 1);
       player.atk += 2;
       player.maxHp += 14;
+      player.maxMp += 10;
+      player.ap += 5;
+      player.sp += 1;
     }
     const stats = computeEffectiveStats(player);
     player.hp = stats.maxHp;
+    player.mp = stats.maxMp;
     sound.levelUp();
-    toast(`GM: ตั้งเลเวลเป็น Lv.${player.lv}`);
-    net.sendState(buildLocalWireState(), true);
+    toast(`GM: ตั้งเลเวลเป็น Lv.${player.lv} (+AP/+SP)`);
+    net.sendState(buildLocalWireState(), true, getNetMeta());
     syncHud(true);
     savePlayer();
   };
@@ -1539,28 +2393,32 @@ function renderGmModal(): void {
     syncHud(true);
     savePlayer();
   });
-  makeToolBtn('ฟื้นฟู HP เต็ม', () => {
-    player.hp = computeEffectiveStats(player).maxHp;
+  makeToolBtn('ฟื้นฟู HP/MP เต็ม', () => {
+    const st = computeEffectiveStats(player);
+    player.hp = st.maxHp;
+    player.mp = st.maxMp;
     sound.pickup(true);
-    toast('GM: ฟื้นฟู HP เต็มแล้ว');
+    toast('GM: ฟื้นฟู HP & MP เต็มแล้ว');
     syncHud(true);
     savePlayer();
   });
   makeToolBtn('รีเซ็ตคูลดาวน์', () => {
     player.skill1Cooldown = 0;
     player.skill2Cooldown = 0;
+    player.skill3Cooldown = 0;
+    player.dashCooldown = 0;
     player.feverCooldown = 0;
     toast('GM: รีเซ็ตคูลดาวน์ทั้งหมด');
     syncHud(true);
   });
-  makeToolBtn('ตีบวก +10★ ทั้งตัว', () => {
+  makeToolBtn(`ตีบวก +${MAX_STAR_FORCE}★ ทั้งตัว`, () => {
     const slots: EquipSlot[] = ['weapon', 'armor', 'badge', 'ring'];
     for (const s of slots) {
       const itemId = player.equipped[s];
-      if (itemId) player.starLevels[itemId] = 10;
+      if (itemId) player.starLevels[itemId] = MAX_STAR_FORCE;
     }
     sound.levelUp();
-    toast('GM: อุปกรณ์ที่สวมใส่ตีบวก +10★ แล้ว');
+    toast(`GM: อุปกรณ์ที่สวมใส่ตีบวก +${MAX_STAR_FORCE}★ แล้ว`);
     syncHud(true);
     savePlayer();
   });
@@ -1678,7 +2536,7 @@ function renderWorldModal(): void {
   const grid = document.getElementById('worldGrid')!;
   grid.innerHTML = '';
   const gmBypass = isCurrentUserGm();
-  MAP_ORDER.forEach((id) => {
+  [...MAP_ORDER, 'arena' as MapId].forEach((id) => {
     const m = MAPS[id];
     const unlocked = gmBypass || player.lv >= m.reqLv;
     const isCurrent = player.mapId === id;
@@ -1686,12 +2544,16 @@ function renderWorldModal(): void {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `map-node${isCurrent ? ' current' : ''}`;
+    if (id === 'arena') {
+      btn.style.gridColumn = '1 / -1';
+      btn.style.borderColor = '#d47cff';
+    }
     btn.disabled = !unlocked;
     btn.innerHTML = `
       <b>${m.name} (${m.range}) · ${countInMap} คน</b>
       <span>${m.thaiName} — ${m.desc}</span>
       <span style="color:${isCurrent ? '#7dffb2' : unlocked ? '#ffe285' : '#ff8a9c'};font-weight:800">
-        ${isCurrent ? 'กำลังอยู่ที่นี่' : unlocked ? (gmBypass && player.lv < m.reqLv ? 'GM วาร์ปอิสระ' : 'คลิกเพื่อวาร์ปทันที') : `ต้องการ Lv.${m.reqLv}`}
+        ${isCurrent ? 'กำลังอยู่ที่นี่' : unlocked ? (gmBypass && player.lv < m.reqLv ? 'GM วาร์ปอิสระ' : id === 'arena' ? `เข้าสู่ดันเจี้ยนอารีนา (สถิติสูงสุด Wave ${player.bestArenaWave}/5)` : 'คลิกเพื่อวาร์ปทันที') : `ต้องการ Lv.${m.reqLv}`}
       </span>
     `;
     btn.onclick = () => {
@@ -1805,54 +2667,142 @@ function renderNpcModal(npc: NpcDef): void {
       actionsEl.appendChild(claimBtn);
     }
   } else if (npc.role === 'shop') {
-    textEl.textContent = 'สวัสดีจ้า! ต้องการซื้อยาฟื้นฟู พักผ่อนรักษาบาดแผลฟรี หรือฝึกฝนอัปเกรดไหม?';
+    textEl.textContent = `สวัสดีจ้า! มี Meso ${player.coin} เหรียญ — พักผ่อนฟรี หรือเลือกซื้อยา มานา และคัมภีร์เสริมดาวได้เลย!`;
     const stats = computeEffectiveStats(player);
 
     const healBtn = document.createElement('button');
     healBtn.type = 'button';
     healBtn.className = 'upgrade primary';
-    healBtn.textContent = 'พักผ่อนฟื้นฟู HP เต็ม (ฟรี)';
+    healBtn.textContent = 'พักผ่อนฟื้นฟู HP & MP เต็ม (ฟรี)';
     healBtn.onclick = () => {
       player.hp = stats.maxHp;
+      player.mp = stats.maxMp;
       sound.pickup(true);
-      toast('ฟื้นฟูพลังชีวิตจนเต็มแล้ว!');
+      toast('ฟื้นฟูพลังชีวิตและมานาจนเต็มแล้ว!');
       syncHud(true);
       savePlayer();
     };
     actionsEl.appendChild(healBtn);
 
-    const buyBtn = document.createElement('button');
-    buyBtn.type = 'button';
-    buyBtn.className = 'upgrade';
-    buyBtn.textContent = 'ซื้อยาฟื้นฟูสีแดง +1 (10 Meso)';
-    buyBtn.onclick = () => buyPotion();
-    actionsEl.appendChild(buyBtn);
+    const shopGrid = document.createElement('div');
+    shopGrid.style.display = 'grid';
+    shopGrid.style.gridTemplateColumns = '1fr 1fr';
+    shopGrid.style.gap = '6px';
+    shopGrid.style.maxHeight = '210px';
+    shopGrid.style.overflowY = 'auto';
 
-    const atkBtn = document.createElement('button');
-    atkBtn.type = 'button';
-    atkBtn.className = 'upgrade';
-    atkBtn.textContent = `ฝึกฝน ATK +2 (${getAtkCost()} Meso)`;
-    atkBtn.onclick = () => upgradeStat('atk');
-    actionsEl.appendChild(atkBtn);
+    SHOP_CATALOG.forEach((entry) => {
+      const def = ITEMS[entry.itemId];
+      if (!def) return;
+      const locked = Boolean(entry.reqLv && player.lv < entry.reqLv);
+      const buyBtn = document.createElement('button');
+      buyBtn.type = 'button';
+      buyBtn.className = 'upgrade';
+      buyBtn.style.fontSize = '11px';
+      buyBtn.style.padding = '6px 8px';
+      buyBtn.disabled = locked || player.coin < entry.price;
+      buyBtn.textContent = locked
+        ? `${def.name} (Lv.${entry.reqLv})`
+        : `${def.name} (${entry.price})`;
+      buyBtn.onclick = () => {
+        const res = buyShopItem(player, entry.itemId);
+        sound.pickup(res.ok);
+        toast(res.msg);
+        syncHud(true);
+        renderNpcModal(npc);
+        savePlayer();
+      };
+      shopGrid.appendChild(buyBtn);
+    });
+    actionsEl.appendChild(shopGrid);
+  } else if (npc.role === 'forge') {
+    textEl.textContent = `ข้าคือช่างตีเหล็กบรอนซ์! นำวัตถุดิบจากมอนสเตอร์มาหลอมสร้างอาวุธ เครื่องประดับ และคัมภีร์ระดับสูงได้ที่นี่ (Meso: ${player.coin})`;
 
-    const defBtn = document.createElement('button');
-    defBtn.type = 'button';
-    defBtn.className = 'upgrade';
-    defBtn.textContent = `เสริมเกราะ DEF +1 (${getDefCost()} Meso)`;
-    defBtn.onclick = () => upgradeStat('def');
-    actionsEl.appendChild(defBtn);
+    const forgeList = document.createElement('div');
+    forgeList.style.display = 'flex';
+    forgeList.style.flexDirection = 'column';
+    forgeList.style.gap = '6px';
+    forgeList.style.maxHeight = '210px';
+    forgeList.style.overflowY = 'auto';
+
+    CRAFT_RECIPES.forEach((rec) => {
+      const outDef = ITEMS[rec.resultItemId];
+      const check = canCraftRecipe(player, rec);
+      const matsTxt = rec.materials
+        .map((m) => `${ITEMS[m.itemId]?.name} ${getItemQty(player, m.itemId)}/${m.qty}`)
+        .join(' · ');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = check.ok ? 'upgrade primary' : 'upgrade';
+      btn.style.fontSize = '11.5px';
+      btn.style.textAlign = 'left';
+      btn.disabled = !check.ok;
+      btn.textContent = `${outDef?.name} (${rec.coinCost} Meso) — ${matsTxt}`;
+      btn.onclick = () => {
+        const res = craftRecipe(player, rec.id);
+        if (res.ok) sound.craft();
+        toast(res.msg);
+        syncHud(true);
+        renderNpcModal(npc);
+        savePlayer();
+      };
+      forgeList.appendChild(btn);
+    });
+    actionsEl.appendChild(forgeList);
+
+    const sfOpenBtn = document.createElement('button');
+    sfOpenBtn.type = 'button';
+    sfOpenBtn.className = 'upgrade';
+    sfOpenBtn.textContent = 'เปิดหน้าต่างตีบวก Star Force (สูงสุด 12★)';
+    sfOpenBtn.onclick = () => {
+      closeNpcModal();
+      equipTab = 'gear';
+      openMapleWindow('equip');
+    };
+    actionsEl.appendChild(sfOpenBtn);
   } else {
-    const cls = getAdventurerClass(player.lv);
-    textEl.textContent = `ข้าคืออัศวินไคร์ คลาสปัจจุบันของเจ้าคือ "${cls}" (Lv.${player.lv}) เลือกประตูมิติเพื่อเดินทางสู่สมรภูมิที่ปลดล็อกได้เลย!`;
+    const cls = getAdventurerClass(player.lv, player.job);
+    textEl.textContent = `ข้าคืออัศวินไคร์ คลาสปัจจุบันของเจ้าคือ "${cls}" (Lv.${player.lv}) เปลี่ยนสายอาชีพที่ Lv.3+ หรือเข้าท้าทายสมรภูมิ Maple Arena!`;
 
-    (['greenfield', 'ember', 'frostpeak', 'citadel'] as MapId[]).forEach((id) => {
+    if (player.lv >= 3) {
+      const jobRow = document.createElement('div');
+      jobRow.style.display = 'flex';
+      jobRow.style.gap = '6px';
+      (['warrior', 'ranger', 'mage'] as JobId[]).forEach((jid) => {
+        const def = JOB_DEFS[jid];
+        const jBtn = document.createElement('button');
+        jBtn.type = 'button';
+        jBtn.className = player.job === jid ? 'upgrade primary' : 'upgrade';
+        jBtn.style.flex = '1';
+        jBtn.style.fontSize = '11px';
+        jBtn.disabled = player.job === jid;
+        jBtn.textContent = player.job === jid ? `${def.name} ✓` : `สาย ${def.name}`;
+        jBtn.onclick = () => {
+          const res = chooseJob(player, jid);
+          if (res.ok) sound.levelUp();
+          toast(res.msg);
+          net.sendState(buildLocalWireState(), true, getNetMeta());
+          syncHud(true);
+          renderNpcModal(npc);
+          savePlayer();
+        };
+        jobRow.appendChild(jBtn);
+      });
+      actionsEl.appendChild(jobRow);
+    }
+
+    (['greenfield', 'ember', 'frostpeak', 'citadel', 'arena'] as MapId[]).forEach((id) => {
       const m = MAPS[id];
-      const unlocked = player.lv >= m.reqLv;
+      const unlocked = isCurrentUserGm() || player.lv >= m.reqLv;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = unlocked ? 'upgrade primary' : 'upgrade';
       btn.disabled = !unlocked;
-      btn.textContent = unlocked ? `วาปไป ${m.name} (${m.range})` : `${m.name} (ต้องการ Lv.${m.reqLv})`;
+      btn.textContent = unlocked
+        ? id === 'arena'
+          ? `ท้าทาย Maple Arena Boss Rush (Wave 1–5)`
+          : `วาปไป ${m.name} (${m.range})`
+        : `${m.name} (ต้องการ Lv.${m.reqLv})`;
       btn.onclick = () => {
         closeNpcModal();
         enterMap(id);
@@ -1871,10 +2821,96 @@ function openNpcModal(npc: NpcDef): void {
   npcModal.style.display = 'flex';
 }
 
-function performHitSweep(reachForward: number, dmgMultiplier: number, isSkill: boolean): void {
+function handleEnemyDefeated(e: Enemy, knockDir: number, stats: ReturnType<typeof computeEffectiveStats>): void {
+  e.alive = false;
+  e.koTimer = 0.35;
+  e.vx = knockDir * 130;
+  e.vy = -170;
+  player.kills += 1;
+  if (e.boss) {
+    player.bossKills += 1;
+    if (player.dailyUnlockedDay < 7) player.dailyUnlockedDay += 1;
+  }
+
+  // Party Co-op XP bonus (+10% per party member currently in the same map)
+  const selfId = net.getSelfId();
+  const partyInMap = net.party
+    ? net.party.members.filter((m) => m.id !== selfId && m.mapId === player.mapId).length
+    : 0;
+  const partyBonus = 1 + Math.min(0.4, partyInMap * 0.1);
+
+  player.xp += Math.round(e.xpReward * stats.xpMultiplier * partyBonus);
+  player.coin += Math.round(e.coinReward * stats.mesoMult);
+
+  drops.push({
+    id: dropIdSeq++,
+    x: e.x + e.w / 2 - 8,
+    y: e.y + e.h / 2 - 8,
+    vx: (Math.random() - 0.5) * 90,
+    vy: -220,
+    type: e.boss ? 'gem' : Math.random() < 0.16 ? 'potion' : 'coin',
+    value: e.boss ? 12 : 2,
+    ttl: 20,
+  });
+
+  const loot = getEnemyDropLoot(e);
+  drops.push({
+    id: dropIdSeq++,
+    x: e.x + e.w / 2,
+    y: e.y + e.h / 2 - 10,
+    vx: (Math.random() - 0.5) * 110,
+    vy: -240,
+    type: 'item',
+    value: 1,
+    itemId: loot.etcItemId,
+    ttl: 24,
+  });
+
+  if (loot.bonusItemId) {
+    drops.push({
+      id: dropIdSeq++,
+      x: e.x + e.w / 2 + 8,
+      y: e.y + e.h / 2 - 10,
+      vx: (Math.random() - 0.5) * 120,
+      vy: -260,
+      type: 'item',
+      value: 1,
+      itemId: loot.bonusItemId,
+      ttl: 28,
+    });
+  }
+
+  const qDone = recordKillForQuest(player, e.boss ? e.name : undefined);
+  if (qDone) {
+    toast('ภารกิจสำเร็จ! กลับไปส่งเควสกับผู้เฒ่าเมเปิลได้');
+  } else if (e.boss) {
+    toast(`ปราบบอส ${e.name} สำเร็จ! +${Math.round(e.coinReward * stats.mesoMult)} Meso`);
+  }
+
+  const leveled = applyXpAndLevelUp(player);
+  if (leveled > 0) {
+    const newStats = computeEffectiveStats(player);
+    player.hp = newStats.maxHp;
+    player.mp = newStats.maxMp;
+    sound.levelUp();
+    document.getElementById('levelmsg')!.textContent =
+      `เลเวล ${player.lv} • รับ +${leveled * 5} AP & +${leveled} SP! • คลาส: ${getAdventurerClass(player.lv, player.job)}`;
+    levelupModal.style.display = 'flex';
+    spawnParticles(player.x + player.w / 2, player.y + 20, 24, '#ffe570', 180, 140);
+    toast(`LEVEL UP! Lv.${player.lv} (+5 AP, +1 SP)`);
+  }
+}
+
+function performHitSweep(
+  reachForward: number,
+  dmgMultiplier: number,
+  isSkill: boolean,
+  options?: { isUltimate?: boolean; omnidirectional?: boolean }
+): void {
   const stats = computeEffectiveStats(player);
-  const range =
-    player.face > 0
+  const range = options?.omnidirectional
+    ? { l: player.x - reachForward * 0.65, r: player.x + player.w + reachForward * 0.65 }
+    : player.face > 0
       ? { l: player.x + 4, r: player.x + reachForward }
       : { l: player.x + player.w - reachForward, r: player.x + player.w - 4 };
 
@@ -1884,105 +2920,54 @@ function performHitSweep(reachForward: number, dmgMultiplier: number, isSkill: b
   for (const e of enemies) {
     if (!e.alive) continue;
     const hitX = e.x + e.w > range.l && e.x < range.r;
-    const hitY = Math.abs(e.y + e.h / 2 - (player.y + player.h / 2)) < (isSkill ? 96 : 76);
+    const hitY = Math.abs(e.y + e.h / 2 - (player.y + player.h / 2)) < (isSkill ? 110 : 76);
     if (!hitX || !hitY) continue;
 
+    player.comboCount = Math.min(999, (player.comboCount || 0) + 1);
+    player.comboTimer = 4.2;
+
     const isCrit = isSkill || Math.random() < stats.critChance;
-    const dmg = Math.round(stats.atk * dmgMultiplier * (isCrit ? 1.55 : 1) + Math.random() * 2);
+    const comboMult = stats.skillDmgMult;
+    const dmg = Math.round(stats.atk * dmgMultiplier * comboMult * (isCrit ? 1.55 : 1) + Math.random() * 2);
     e.hp -= dmg;
     e.hitFlash = 0.09;
     e.dir = player.face > 0 ? -1 : 1;
     e.x += player.face * (e.boss ? 8 : isSkill ? 24 : 16);
     hits += 1;
 
+    if (options?.isUltimate) {
+      if (player.job === 'mage') {
+        e.burnTimer = 4;
+        e.burnDps = Math.max(4, Math.round(stats.atk * 0.45));
+        addFloatingText(e.x + e.w / 2, e.y - 22, 'BURN!', '#ff7d3b', 0.95);
+      } else if (player.job === 'ranger') {
+        e.slowTimer = 4;
+        addFloatingText(e.x + e.w / 2, e.y - 22, 'FROST SLOW!', '#7de8ff', 0.95);
+      } else {
+        e.stunTimer = 2.2;
+        addFloatingText(e.x + e.w / 2, e.y - 22, 'STUN!', '#ffe270', 0.95);
+      }
+    }
+
     addFloatingText(
       e.x + e.w / 2,
       e.y - 6,
       isCrit ? `CRIT -${dmg}!` : `-${dmg}`,
-      isSkill ? '#ffca59' : isCrit ? '#ffe359' : '#ffffff',
-      isCrit ? 1.25 : 1.0
+      options?.isUltimate ? '#e08aff' : isSkill ? '#ffca59' : isCrit ? '#ffe359' : '#ffffff',
+      options?.isUltimate ? 1.35 : isCrit ? 1.25 : 1.0
     );
     spawnParticles(
       e.x + e.w / 2,
       e.y + e.h / 2,
       isCrit ? 12 : 7,
-      isSkill ? '#ffb838' : isCrit ? '#ffe359' : '#9cf4ff',
+      options?.isUltimate ? '#c77dff' : isSkill ? '#ffb838' : isCrit ? '#ffe359' : '#9cf4ff',
       140,
       260
     );
 
     if (e.hp <= 0) {
-      e.alive = false;
-      e.koTimer = 0.35;
-      e.vx = player.face * 130;
-      e.vy = -170;
       killsNow += 1;
-      player.kills += 1;
-      if (e.boss) {
-        player.bossKills += 1;
-        if (player.dailyUnlockedDay < 7) player.dailyUnlockedDay += 1;
-      }
-      player.xp += e.xpReward * stats.xpMultiplier;
-      player.coin += e.coinReward;
-
-      // Primary meso/gem/potion drop
-      drops.push({
-        id: dropIdSeq++,
-        x: e.x + e.w / 2 - 8,
-        y: e.y + e.h / 2 - 8,
-        vx: (Math.random() - 0.5) * 90,
-        vy: -220,
-        type: e.boss ? 'gem' : Math.random() < 0.14 ? 'potion' : 'coin',
-        value: e.boss ? 12 : 2,
-        ttl: 20,
-      });
-
-      // Maple monster material / rare gear drop
-      const loot = getEnemyDropLoot(e);
-      drops.push({
-        id: dropIdSeq++,
-        x: e.x + e.w / 2,
-        y: e.y + e.h / 2 - 10,
-        vx: (Math.random() - 0.5) * 110,
-        vy: -240,
-        type: 'item',
-        value: 1,
-        itemId: loot.etcItemId,
-        ttl: 24,
-      });
-
-      if (loot.bonusItemId) {
-        drops.push({
-          id: dropIdSeq++,
-          x: e.x + e.w / 2 + 8,
-          y: e.y + e.h / 2 - 10,
-          vx: (Math.random() - 0.5) * 120,
-          vy: -260,
-          type: 'item',
-          value: 1,
-          itemId: loot.bonusItemId,
-          ttl: 28,
-        });
-      }
-
-      const qDone = recordKillForQuest(player, e.boss ? e.name : undefined);
-      if (qDone) {
-        toast('ภารกิจสำเร็จ! กลับไปส่งเควสกับผู้เฒ่าเมเปิลได้');
-      } else if (e.boss) {
-        toast(`ปราบบอส ${e.name} สำเร็จ! +${e.coinReward} Meso`);
-      }
-
-      const leveled = applyXpAndLevelUp(player);
-      if (leveled > 0) {
-        const newStats = computeEffectiveStats(player);
-        player.hp = newStats.maxHp;
-        sound.levelUp();
-        document.getElementById('levelmsg')!.textContent =
-          `เลเวล ${player.lv} • ATK +2 • MaxHP +14 • คลาส: ${getAdventurerClass(player.lv)}`;
-        levelupModal.style.display = 'flex';
-        spawnParticles(player.x + player.w / 2, player.y + 20, 24, '#ffe570', 180, 140);
-        toast(`LEVEL UP! Lv.${player.lv}`);
-      }
+      handleEnemyDefeated(e, player.face, stats);
     }
   }
 
@@ -1999,10 +2984,11 @@ function performHitSweep(reachForward: number, dmgMultiplier: number, isSkill: b
 function triggerAttack(): void {
   if (attackCooldown > 0 || activeNpc || activeWin) return;
   attackTimer = 0.24;
-  attackCooldown = 0.28;
+  attackCooldown = player.job === 'ranger' ? 0.23 : 0.28;
   sound.slash();
-  net.sendState(buildLocalWireState(), true);
-  performHitSweep(106, 1.0, false);
+  net.sendState(buildLocalWireState(), true, getNetMeta());
+  const reach = player.job === 'ranger' ? 148 : 108;
+  performHitSweep(reach, 1.0, false);
 }
 
 function triggerSkill1(): void {
@@ -2011,13 +2997,19 @@ function triggerSkill1(): void {
     toast(`คลื่นดาบเมเปิลกำลังคูลดาวน์ (${Math.ceil(player.skill1Cooldown)}s)`);
     return;
   }
-  player.skill1Cooldown = 3.5;
+  const info = getSkillInfo(player, 'slash');
+  if (player.mp < info.mpCost) {
+    toast(`มานาไม่พอ (ต้องการ ${info.mpCost} MP)`);
+    return;
+  }
+  player.mp -= info.mpCost;
+  player.skill1Cooldown = info.cooldown;
   skill1Timer = 0.36;
   attackCooldown = 0.28;
   sound.levelUp();
-  net.sendState(buildLocalWireState(), true);
+  net.sendState(buildLocalWireState(), true, getNetMeta());
   spawnParticles(player.x + player.w / 2 + player.face * 36, player.y + 26, 14, '#ffc64f', 160, 120);
-  performHitSweep(160, 1.8, true);
+  performHitSweep(170, info.dmgMult, true);
   syncHud(true);
 }
 
@@ -2027,13 +3019,61 @@ function triggerSkill2(): void {
     toast(`พรเมเปิลกำลังคูลดาวน์ (${Math.ceil(player.skill2Cooldown)}s)`);
     return;
   }
-  player.skill2Cooldown = 14;
-  player.blessingTimer = 10;
+  const info = getSkillInfo(player, 'blessing');
+  if (player.mp < info.mpCost) {
+    toast(`มานาไม่พอ (ต้องการ ${info.mpCost} MP)`);
+    return;
+  }
+  player.mp -= info.mpCost;
+  player.skill2Cooldown = info.cooldown;
+  player.blessingTimer = info.duration;
   sound.levelUp();
-  net.sendState(buildLocalWireState(), true);
+  net.sendState(buildLocalWireState(), true, getNetMeta());
   spawnParticles(player.x + player.w / 2, player.y + 24, 18, '#ffe270', 140, 80);
   addFloatingText(player.x + player.w / 2, player.y - 12, 'MAPLE BLESSING!', '#ffe270', 1.1);
-  toast('เปิดใช้พรเมเปิล! เพิ่มพลังโจมตี + ออร่า 10 วินาที');
+  toast(`เปิดใช้พรเมเปิล! เพิ่มพลังโจมตี + ความเร็ว ${info.duration} วิ`);
+  syncHud(true);
+}
+
+function triggerSkill3(): void {
+  if (phase !== 'playing' || activeNpc || activeWin) return;
+  if (player.skill3Cooldown > 0) {
+    toast(`ท่าไม้ตายกำลังคูลดาวน์ (${Math.ceil(player.skill3Cooldown)}s)`);
+    return;
+  }
+  const info = getSkillInfo(player, 'ultimate');
+  if (player.mp < info.mpCost) {
+    toast(`มานาไม่พอ (ต้องการ ${info.mpCost} MP)`);
+    return;
+  }
+  player.mp -= info.mpCost;
+  player.skill3Cooldown = info.cooldown;
+  skill3Timer = 0.55;
+  attackCooldown = 0.34;
+  sound.ultimate();
+  net.sendState(buildLocalWireState(), true, getNetMeta());
+  const fxColor = JOB_DEFS[player.job]?.accentColor || '#c77dff';
+  spawnParticles(player.x + player.w / 2, player.y + 22, 24, fxColor, 200, 140);
+  addFloatingText(player.x + player.w / 2, player.y - 20, `${info.label.toUpperCase()}!`, fxColor, 1.25);
+  performHitSweep(220, info.dmgMult, true, {
+    isUltimate: true,
+    omnidirectional: player.job === 'mage' || player.job === 'beginner',
+  });
+  syncHud(true);
+}
+
+function triggerDash(): void {
+  if (phase !== 'playing' || activeNpc || activeWin) return;
+  if (player.dashCooldown > 0) {
+    toast(`พุ่งตัวหลบกำลังคูลดาวน์ (${player.dashCooldown.toFixed(1)}s)`);
+    return;
+  }
+  player.dashCooldown = 2.2;
+  player.dashTimer = 0.18;
+  player.invuln = Math.max(player.invuln, 0.26);
+  player.onLadder = false;
+  sound.dash();
+  spawnParticles(player.x + player.w / 2, player.y + player.h / 2, 10, '#80f3ff', 130, 80);
   syncHud(true);
 }
 
@@ -2049,7 +3089,7 @@ function handleInteract(): boolean {
   }
   if (nearPortal) {
     const check = canUsePortal(nearPortal, player.lv);
-    if (!check.allowed) {
+    if (!check.allowed && !isCurrentUserGm()) {
       toast(check.reason || 'เลเวลยังไม่ถึง');
       return true;
     }
@@ -2064,13 +3104,18 @@ function syncHud(force = false): void {
   const stats = computeEffectiveStats(player);
   const xpNeed = needXp(player.lv);
   const q = getActiveQuest(player.questIndex);
-  const aliveCount = enemies.filter((e) => e.alive).length;
-  const eventCount = getClaimableEventCount(player);
+  const aliveEnemies = enemies.filter((e) => e.alive);
+  const aliveCount = aliveEnemies.length;
+  const eventCount = getClaimableEventCount(player) + getClaimableAchievementCount(player);
+  const unspentCount = (player.ap || 0) + (player.sp || 0);
   const questDone = player.questProgress >= q.requiredCount;
+  const activeBoss = aliveEnemies.find((e) => e.boss || e.monsterTier === 'miniboss' || e.monsterTier === 'worldboss');
 
   const cd1 = Math.ceil(player.skill1Cooldown);
   const cd2 = Math.ceil(player.skill2Cooldown);
-  const key = `${Math.ceil(player.hp)}/${stats.maxHp}|${player.lv}|${player.xp}|${player.coin}|${stats.atk}|${stats.def}|${player.potions}|${player.kills}|${player.mapId}|${player.tier}|${aliveCount}|${player.questIndex}|${player.questProgress}|${nearPortal?.id || ''}|${nearNpc?.id || ''}|${eventCount}|${player.unseenBagCount}|${cd1}|${cd2}|${player.feverTimer > 0}`;
+  const cd3 = Math.ceil(player.skill3Cooldown);
+  const cdDash = Math.ceil(player.dashCooldown);
+  const key = `${Math.ceil(player.hp)}/${stats.maxHp}|${Math.ceil(player.mp)}/${stats.maxMp}|${player.lv}|${player.xp}|${player.coin}|${stats.atk}|${stats.def}|${player.job}|${player.activeTitle || ''}|${unspentCount}|${player.potions}|${player.kills}|${player.mapId}|${player.tier}|${aliveCount}|${activeBoss ? Math.ceil(activeBoss.hp) : 0}|${arenaWave}|${arenaCleared}|${player.comboCount}|${player.questIndex}|${player.questProgress}|${nearPortal?.id || ''}|${nearNpc?.id || ''}|${eventCount}|${player.unseenBagCount}|${cd1}|${cd2}|${cd3}|${cdDash}|${player.feverTimer > 0}`;
   if (!force && key === lastHudKey) return;
   lastHudKey = key;
 
@@ -2080,10 +3125,12 @@ function syncHud(force = false): void {
   document.body.dataset.nearPortal = nearPortal ? nearPortal.id : '';
   document.body.dataset.nearNpc = nearNpc ? nearNpc.id : '';
 
-  document.getElementById('classline')!.textContent = getAdventurerClass(player.lv);
+  document.getElementById('classline')!.textContent = getAdventurerClass(player.lv, player.job);
   document.getElementById('zoneShort')!.textContent = m.thaiName;
   document.getElementById('hp')!.textContent = `${Math.ceil(player.hp)}/${stats.maxHp}`;
   (document.getElementById('hpbar') as HTMLElement).style.width = `${Math.max(0, Math.min(100, (100 * player.hp) / stats.maxHp))}%`;
+  document.getElementById('mp')!.textContent = `${Math.ceil(player.mp)}/${stats.maxMp}`;
+  (document.getElementById('mpbar') as HTMLElement).style.width = `${Math.max(0, Math.min(100, (100 * player.mp) / stats.maxMp))}%`;
   document.getElementById('atk')!.textContent = String(stats.atk);
   document.getElementById('def')!.textContent = String(stats.def);
   document.getElementById('crit')!.textContent = `${Math.round(stats.critChance * 100)}%`;
@@ -2094,6 +3141,16 @@ function syncHud(force = false): void {
   document.getElementById('kills')!.textContent = String(player.kills);
   document.getElementById('potions')!.textContent = String(player.potions);
   document.getElementById('mapname')!.textContent = m.name;
+
+  const titleChip = document.getElementById('titleChip') as HTMLElement;
+  if (titleChip) {
+    if (player.activeTitle && TITLE_DEFS[player.activeTitle]) {
+      titleChip.textContent = TITLE_DEFS[player.activeTitle].name;
+      titleChip.style.display = 'inline-block';
+    } else {
+      titleChip.style.display = 'none';
+    }
+  }
 
   const feverChip = document.getElementById('feverChip') as HTMLElement;
   feverChip.style.display = player.feverTimer > 0 ? 'inline-block' : 'none';
@@ -2110,6 +3167,12 @@ function syncHud(force = false): void {
   bagBadge.textContent = String(player.unseenBagCount);
   bagBadge.classList.toggle('show', player.unseenBagCount > 0);
 
+  const equipBadge = document.getElementById('equipBadge');
+  if (equipBadge) {
+    equipBadge.textContent = String(unspentCount);
+    equipBadge.classList.toggle('show', unspentCount > 0);
+  }
+
   const questBadge = document.getElementById('questBadge')!;
   questBadge.classList.toggle('show', questDone);
 
@@ -2120,6 +3183,54 @@ function syncHud(force = false): void {
   const cd2El = document.getElementById('skill2Cd')!;
   cd2El.textContent = cd2 > 0 ? `${cd2}s` : '';
   cd2El.classList.toggle('active', cd2 > 0);
+
+  const s3Label = document.getElementById('skill3Label');
+  if (s3Label) s3Label.textContent = player.job === 'mage' ? 'อุกกาบาต' : player.job === 'ranger' ? 'พายุศร' : player.job === 'warrior' ? 'ฟันพสุธา' : 'ไม้ตาย';
+  const cd3El = document.getElementById('skill3Cd');
+  if (cd3El) {
+    cd3El.textContent = cd3 > 0 ? `${cd3}s` : '';
+    cd3El.classList.toggle('active', cd3 > 0);
+  }
+
+  const dashCdEl = document.getElementById('dashCd');
+  if (dashCdEl) {
+    dashCdEl.textContent = cdDash > 0 ? `${cdDash}s` : '';
+    dashCdEl.classList.toggle('active', cdDash > 0);
+  }
+
+  const arenaHudChip = document.getElementById('arenaHudChip');
+  if (arenaHudChip) {
+    if (player.mapId === 'arena') {
+      arenaHudChip.style.display = 'block';
+      arenaHudChip.textContent = arenaCleared
+        ? 'Maple Arena เคลียร์ครบทั้ง 5 เวฟแล้ว! ✓'
+        : `Arena Wave ${arenaWave}/5 · ศัตรูเหลือ ${aliveCount} ตัว`;
+    } else {
+      arenaHudChip.style.display = 'none';
+    }
+  }
+
+  const bossHudBar = document.getElementById('bossHudBar');
+  if (bossHudBar) {
+    if (activeBoss) {
+      bossHudBar.style.display = 'flex';
+      document.getElementById('bossHudName')!.textContent = activeBoss.name;
+      document.getElementById('bossHudHp')!.textContent = `${Math.max(0, Math.ceil(activeBoss.hp))}/${activeBoss.maxHp}`;
+      (document.getElementById('bossHudFill') as HTMLElement).style.width = `${Math.max(0, Math.min(100, (100 * activeBoss.hp) / activeBoss.maxHp))}%`;
+    } else {
+      bossHudBar.style.display = 'none';
+    }
+  }
+
+  const comboChip = document.getElementById('comboChip');
+  if (comboChip) {
+    if (player.comboCount >= 2 && player.comboTimer > 0) {
+      comboChip.style.display = 'block';
+      comboChip.textContent = `${player.comboCount} HIT COMBO!`;
+    } else {
+      comboChip.style.display = 'none';
+    }
+  }
 
   townBtn.style.display = player.mapId === 'town' ? 'none' : 'inline-flex';
   if (nearNpc) {
@@ -2173,12 +3284,23 @@ function updateSimulation(dtSec: number): void {
     return;
   }
 
-  // Cooldowns & Buff Timers
+  // Cooldowns, MP Regen, Dash & Buff Timers
+  const statsNow = computeEffectiveStats(player);
+  player.mp = Math.min(statsNow.maxMp, player.mp + (2.5 + Math.floor(statsNow.maxMp * 0.02)) * dtSec);
+
   if (attackTimer > 0) attackTimer = Math.max(0, attackTimer - dtSec);
   if (attackCooldown > 0) attackCooldown = Math.max(0, attackCooldown - dtSec);
   if (skill1Timer > 0) skill1Timer = Math.max(0, skill1Timer - dtSec);
+  if (skill3Timer > 0) skill3Timer = Math.max(0, skill3Timer - dtSec);
   if (player.skill1Cooldown > 0) player.skill1Cooldown = Math.max(0, player.skill1Cooldown - dtSec);
   if (player.skill2Cooldown > 0) player.skill2Cooldown = Math.max(0, player.skill2Cooldown - dtSec);
+  if (player.skill3Cooldown > 0) player.skill3Cooldown = Math.max(0, player.skill3Cooldown - dtSec);
+  if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dtSec);
+  if (player.dashTimer > 0) player.dashTimer = Math.max(0, player.dashTimer - dtSec);
+  if (player.comboTimer > 0) {
+    player.comboTimer = Math.max(0, player.comboTimer - dtSec);
+    if (player.comboTimer === 0) player.comboCount = 0;
+  }
   if (player.blessingTimer > 0) player.blessingTimer = Math.max(0, player.blessingTimer - dtSec);
   if (player.syrupTimer > 0) player.syrupTimer = Math.max(0, player.syrupTimer - dtSec);
   if (player.feverTimer > 0) player.feverTimer = Math.max(0, player.feverTimer - dtSec);
@@ -2217,7 +3339,7 @@ function updateSimulation(dtSec: number): void {
   }
 
   const ladder = findOverlapLadder(player.x, player.y, player.w, player.h, map.ladders);
-  if (ladder && (held.up || held.down) && !nearPortal) {
+  if (ladder && (held.up || held.down) && !nearPortal && player.dashTimer <= 0) {
     player.onLadder = true;
     player.vx = 0;
     player.vy = 0;
@@ -2239,15 +3361,22 @@ function updateSimulation(dtSec: number): void {
   }
 
   if (!player.onLadder) {
-    const moveSpeed = player.blessingTimer > 0 ? 265 : 235;
-    player.vx = 0;
-    if (held.left) {
-      player.vx = -moveSpeed;
-      player.face = -1;
-    }
-    if (held.right) {
-      player.vx = moveSpeed;
-      player.face = 1;
+    if (player.dashTimer > 0) {
+      player.vx = player.face * 540;
+      if (Math.random() < 0.45) {
+        spawnParticles(player.x + player.w / 2, player.y + player.h / 2, 1, '#7de8ff', 40, 20);
+      }
+    } else {
+      const moveSpeed = statsNow.moveSpeed;
+      player.vx = 0;
+      if (held.left) {
+        player.vx = -moveSpeed;
+        player.face = -1;
+      }
+      if (held.right) {
+        player.vx = moveSpeed;
+        player.face = 1;
+      }
     }
     player.x = Math.max(12, Math.min(map.width - player.w - 12, player.x + player.vx * dtSec));
     if (player.onGround) {
@@ -2309,16 +3438,74 @@ function updateSimulation(dtSec: number): void {
     triggerAttack();
   }
 
-  const spawned = updateMapRespawns(player.mapId, enemies, mapSpawns[player.mapId], dtSec, false);
-  for (const s of spawned) {
-    spawnParticles(s.x + s.w / 2, s.y + s.h / 2, 8, '#b5f5ff', 80, 90);
+  // Smooth pet follower & Arena wave progression
+  if (player.equippedPet && PET_DEFS[player.equippedPet]) {
+    const targetPetX = player.x + (player.face > 0 ? -30 : player.w + 30);
+    const targetPetY = player.y + player.h - 18;
+    if (!petPos) {
+      petPos = { x: targetPetX, y: targetPetY };
+    } else {
+      petPos.x += (targetPetX - petPos.x) * Math.min(1, dtSec * 8);
+      petPos.y += (targetPetY - petPos.y) * Math.min(1, dtSec * 8);
+    }
+  } else {
+    petPos = null;
+  }
+
+  if (player.mapId === 'arena') {
+    if (!arenaCleared && enemies.length === 0) {
+      if (arenaIntermissionTimer <= 0) {
+        const cfg = getArenaWaveConfig(arenaWave);
+        player.coin += cfg.rewardCoin;
+        player.xp += cfg.rewardXp;
+        if (cfg.rewardItemId) addItemToInventory(player, cfg.rewardItemId, 1, true);
+        player.bestArenaWave = Math.max(player.bestArenaWave, arenaWave);
+        applyXpAndLevelUp(player);
+        sound.levelUp();
+        if (arenaWave >= 5) {
+          arenaCleared = true;
+          toast(`พิชิต Maple Arena ทั้ง 5 เวฟสำเร็จ! +${cfg.rewardCoin} Meso!`);
+        } else {
+          toast(`ผ่านเวฟ ${arenaWave}! +${cfg.rewardCoin} Meso · เตรียมรับเวฟถัดไป...`);
+          arenaWave += 1;
+          arenaIntermissionTimer = 1.6;
+        }
+        savePlayer();
+        syncHud(true);
+      } else {
+        arenaIntermissionTimer = Math.max(0, arenaIntermissionTimer - dtSec);
+        if (arenaIntermissionTimer === 0 && !arenaCleared) {
+          spawnArenaWave(arenaWave);
+        }
+      }
+    }
+  } else {
+    const spawned = updateMapRespawns(player.mapId, enemies, mapSpawns[player.mapId], dtSec, false);
+    for (const s of spawned) {
+      spawnParticles(s.x + s.w / 2, s.y + s.h / 2, 8, '#b5f5ff', 80, 90);
+    }
   }
 
   const stats = computeEffectiveStats(player);
+  burnTextAcc += dtSec;
+  const showBurnPop = burnTextAcc >= 0.45;
+  if (showBurnPop) burnTextAcc = 0;
 
   for (const e of enemies) {
     advanceEnemyAI(e, player.x + player.w / 2, player.y + player.h / 2, dtSec, simTime);
     if (!e.alive) continue;
+
+    if (e.burnTimer && e.burnTimer > 0 && e.burnDps) {
+      const bDmg = e.burnDps * dtSec;
+      e.hp -= bDmg;
+      if (showBurnPop) {
+        addFloatingText(e.x + e.w / 2, e.y - 8, `-${Math.max(1, Math.round(e.burnDps * 0.45))}`, '#ff8a45', 0.9);
+      }
+      if (e.hp <= 0) {
+        handleEnemyDefeated(e, player.face, stats);
+        continue;
+      }
+    }
 
     const overlapX = Math.abs(player.x + player.w / 2 - (e.x + e.w / 2)) < (player.w + e.w) * 0.36;
     const overlapY = Math.abs(player.y + player.h / 2 - (e.y + e.h / 2)) < (player.h + e.h) * 0.42;
@@ -2345,24 +3532,37 @@ function updateSimulation(dtSec: number): void {
 
   enemies = enemies.filter((e) => e.alive || e.koTimer > 0);
 
+  const lootRadius = getPetLootRadius(player);
   drops = drops.filter((d) => {
     d.ttl -= dtSec;
     if (d.ttl <= 0) return false;
-    d.vy += 880 * dtSec;
-    d.x += d.vx * dtSec;
-    const prevB = d.y + 16;
-    const nextB = prevB + d.vy * dtSec;
-    const col = resolvePlatformCollision(prevB, nextB, d.x, 16, 16, d.vy, map.floorY, map.platforms, false);
-    d.y = col.y;
-    d.vy = col.vy;
-    if (col.onGround) d.vx *= 0.7;
 
-    if (Math.abs(player.x + player.w / 2 - (d.x + 8)) < 40 && Math.abs(player.y + player.h / 2 - (d.y + 8)) < 50) {
+    const dxP = player.x + player.w / 2 - (d.x + 8);
+    const dyP = player.y + player.h / 2 - (d.y + 8);
+    const dist = Math.hypot(dxP, dyP);
+
+    if (lootRadius > 0 && dist < lootRadius && dist > 1) {
+      d.x += (dxP / dist) * 280 * dtSec;
+      d.y += (dyP / dist) * 280 * dtSec;
+      d.vy = 0;
+    } else {
+      d.vy += 880 * dtSec;
+      d.x += d.vx * dtSec;
+      const prevB = d.y + 16;
+      const nextB = prevB + d.vy * dtSec;
+      const col = resolvePlatformCollision(prevB, nextB, d.x, 16, 16, d.vy, map.floorY, map.platforms, false);
+      d.y = col.y;
+      d.vy = col.vy;
+      if (col.onGround) d.vx *= 0.7;
+    }
+
+    if (Math.abs(player.x + player.w / 2 - (d.x + 8)) < 42 && Math.abs(player.y + player.h / 2 - (d.y + 8)) < 52) {
       if (d.type === 'gem') {
-        player.coin += 12;
+        const gain = Math.round(12 * stats.mesoMult);
+        player.coin += gain;
         player.xp += 55 * stats.xpMultiplier;
         sound.pickup(true);
-        addFloatingText(d.x + 8, d.y - 6, '+12 Meso +EXP', '#73ecff', 1);
+        addFloatingText(d.x + 8, d.y - 6, `+${gain} Meso +EXP`, '#73ecff', 1);
       } else if (d.type === 'potion') {
         addItemToInventory(player, 'red_potion', 1, true);
         sound.pickup(true);
@@ -2374,9 +3574,10 @@ function updateSimulation(dtSec: number): void {
         sound.pickup(true);
         addFloatingText(d.x + 8, d.y - 6, `+${def.name}`, '#ffe48f', 0.95);
       } else {
-        player.coin += d.value;
+        const gain = Math.round(d.value * stats.mesoMult);
+        player.coin += gain;
         sound.pickup(false);
-        addFloatingText(d.x + 8, d.y - 6, `+${d.value} Meso`, '#ffe066', 0.95);
+        addFloatingText(d.x + 8, d.y - 6, `+${gain} Meso`, '#ffe066', 0.95);
       }
       applyXpAndLevelUp(player);
       syncHud(true);
@@ -2409,7 +3610,7 @@ function updateSimulation(dtSec: number): void {
   const targetCam = Math.max(0, Math.min(Math.max(0, map.width - viewW), player.x - viewW * 0.42));
   cam += (targetCam - cam) * Math.min(1, dtSec * 10);
 
-  net.sendState(buildLocalWireState());
+  net.sendState(buildLocalWireState(), false, getNetMeta());
   syncHud(false);
 }
 
@@ -2452,6 +3653,8 @@ function loop(now: number): void {
     ambientParticles,
     attackTimer,
     skill1Timer,
+    skill3Timer,
+    petPos,
     effectiveMaxHp: stats.maxHp,
     nearPortal,
     nearNpc,
@@ -2466,13 +3669,16 @@ function startGame(): void {
   const stats = computeEffectiveStats(player);
   if (phase === 'gameover') {
     player.hp = stats.maxHp;
+    player.mp = stats.maxMp;
     player.coin = Math.max(0, player.coin - 5);
     enterMap('town');
+  } else if (player.mapId === 'arena' && enemies.length === 0) {
+    spawnArenaWave(arenaWave);
   } else if (enemies.length === 0) {
     updateMapRespawns(player.mapId, enemies, mapSpawns[player.mapId], 0, true);
   }
   setPhase('playing');
-  net.sendIdentityAndState(buildLocalWireState());
+  net.sendIdentityAndState(buildLocalWireState(), undefined, getNetMeta());
   syncOnlineBadges();
   syncHud(true);
 }
@@ -2571,7 +3777,7 @@ window.addEventListener('keydown', (e) => {
 
   if (activeWin || activeNpc) return;
 
-  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyJ', 'KeyZ', 'KeyE', 'KeyH', 'Digit1', 'Digit2'].includes(e.code)) {
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyJ', 'KeyZ', 'KeyE', 'KeyH', 'Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
     e.preventDefault();
   }
 
@@ -2604,6 +3810,12 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'Digit2' && !e.repeat) {
     triggerSkill2();
+  }
+  if (e.code === 'Digit3' && !e.repeat) {
+    triggerSkill3();
+  }
+  if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) {
+    triggerDash();
   }
 });
 
@@ -2698,9 +3910,37 @@ document.getElementById('chatForm')!.addEventListener('submit', (e) => {
   e.preventDefault();
   const input = document.getElementById('chatInput') as HTMLInputElement;
   if (!input) return;
-  if (net.sendChat(input.value)) {
+  const sent =
+    chatChannel === 'party' && net.party
+      ? net.sendPartyChat(input.value)
+      : net.sendChat(input.value);
+  if (sent) {
     input.value = '';
   }
+});
+
+document.getElementById('chatChannelToggle')?.addEventListener('click', () => {
+  if (!net.party) {
+    toast('กรุณาสร้างหรือเข้าร่วมปาร์ตี้ก่อนสลับแชทปาร์ตี้');
+    chatChannel = 'map';
+  } else {
+    chatChannel = chatChannel === 'map' ? 'party' : 'map';
+  }
+  renderOnlineModal();
+});
+
+document.getElementById('acceptInviteBtn')?.addEventListener('click', () => {
+  if (pendingPartyInvite) {
+    net.joinParty(pendingPartyInvite.code);
+    toast(`เข้าร่วมปาร์ตี้ของ ${pendingPartyInvite.fromName} แล้ว!`);
+    pendingPartyInvite = null;
+    renderPartyInviteBanner();
+  }
+});
+
+document.getElementById('declineInviteBtn')?.addEventListener('click', () => {
+  pendingPartyInvite = null;
+  renderPartyInviteBanner();
 });
 
 document.querySelectorAll<HTMLButtonElement>('[data-close-win]').forEach((btn) => {
@@ -2721,6 +3961,10 @@ document.getElementById('evTabMissions')!.addEventListener('click', () => {
   eventTab = 'missions';
   renderEventModal();
 });
+document.getElementById('evTabAchievements')!.addEventListener('click', () => {
+  eventTab = 'achievements';
+  renderEventModal();
+});
 document.getElementById('feverActivateBtn')!.addEventListener('click', () => {
   if (player.feverTimer > 0 || player.feverCooldown > 0) return;
   player.feverTimer = 25;
@@ -2733,8 +3977,23 @@ document.getElementById('feverActivateBtn')!.addEventListener('click', () => {
 
 document.querySelectorAll<HTMLButtonElement>('[data-bag-tab]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    bagTab = (btn.dataset.bagTab as ItemCategory) || 'equip';
+    bagTab = (btn.dataset.bagTab as ItemCategory | 'forge') || 'equip';
     renderBagModal();
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-equip-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    equipTab = (btn.dataset.equipTab as 'gear' | 'ap' | 'class' | 'pet') || 'gear';
+    renderEquipModal();
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-online-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    onlineTab = (btn.dataset.onlineTab as 'chat' | 'party' | 'leaderboard') || 'chat';
+    if (onlineTab === 'leaderboard') void refreshLeaderboard();
+    renderOnlineModal();
   });
 });
 
@@ -2744,6 +4003,14 @@ document.getElementById('skill1Btn')!.addEventListener('click', (e) => {
 });
 document.getElementById('skill2Btn')!.addEventListener('click', (e) => {
   triggerSkill2();
+  (e.currentTarget as HTMLElement).blur();
+});
+document.getElementById('skill3Btn')!.addEventListener('click', (e) => {
+  triggerSkill3();
+  (e.currentTarget as HTMLElement).blur();
+});
+document.getElementById('dashBtn')!.addEventListener('click', (e) => {
+  triggerDash();
   (e.currentTarget as HTMLElement).blur();
 });
 document.getElementById('potion')!.addEventListener('click', (e) => {
@@ -2882,7 +4149,8 @@ document.querySelectorAll<HTMLButtonElement>('.ctrl').forEach((btn) => {
 });
 
 function applyCloudSaveData(cloud: Partial<PlayerState>): void {
-  const validMap: MapId = cloud.mapId && MAPS[cloud.mapId] ? cloud.mapId : 'town';
+  const validMap: MapId =
+    cloud.mapId && MAPS[cloud.mapId] && cloud.mapId !== 'arena' ? cloud.mapId : 'town';
   player.mapId = validMap;
   player.x = typeof cloud.x === 'number' ? cloud.x : MAPS[validMap].spawnX;
   player.y = typeof cloud.y === 'number' ? cloud.y : MAPS[validMap].spawnY;
@@ -2892,9 +4160,31 @@ function applyCloudSaveData(cloud: Partial<PlayerState>): void {
   player.atk = typeof cloud.atk === 'number' ? Math.max(1, cloud.atk) : player.atk;
   player.def = typeof cloud.def === 'number' ? Math.max(0, cloud.def) : player.def;
   player.maxHp = typeof cloud.maxHp === 'number' ? Math.max(1, cloud.maxHp) : player.maxHp;
+  player.maxMp = typeof cloud.maxMp === 'number' ? Math.max(1, cloud.maxMp) : player.maxMp;
+  player.job = cloud.job && JOB_DEFS[cloud.job] ? cloud.job : player.job;
+  player.ap = typeof cloud.ap === 'number' ? Math.max(0, cloud.ap) : player.ap;
+  player.sp = typeof cloud.sp === 'number' ? Math.max(0, cloud.sp) : player.sp;
+  if (cloud.stats && typeof cloud.stats === 'object') {
+    player.stats = {
+      str: Math.max(0, Number(cloud.stats.str) || 0),
+      dex: Math.max(0, Number(cloud.stats.dex) || 0),
+      vit: Math.max(0, Number(cloud.stats.vit) || 0),
+      luk: Math.max(0, Number(cloud.stats.luk) || 0),
+    };
+  }
+  if (cloud.skillLevels && typeof cloud.skillLevels === 'object') {
+    player.skillLevels = {
+      slash: Math.max(1, Number(cloud.skillLevels.slash) || 1),
+      blessing: Math.max(1, Number(cloud.skillLevels.blessing) || 1),
+      ultimate: Math.max(1, Number(cloud.skillLevels.ultimate) || 1),
+      mastery: Math.max(0, Number(cloud.skillLevels.mastery) || 0),
+    };
+  }
   player.kills = typeof cloud.kills === 'number' ? Math.max(0, cloud.kills) : player.kills;
   player.bossKills = typeof cloud.bossKills === 'number' ? Math.max(0, cloud.bossKills) : player.bossKills;
   player.etcCollected = typeof cloud.etcCollected === 'number' ? Math.max(0, cloud.etcCollected) : player.etcCollected;
+  player.craftsDone = typeof cloud.craftsDone === 'number' ? Math.max(0, cloud.craftsDone) : player.craftsDone;
+  player.bestArenaWave = typeof cloud.bestArenaWave === 'number' ? Math.max(0, cloud.bestArenaWave) : player.bestArenaWave;
   player.questIndex = typeof cloud.questIndex === 'number' ? Math.max(0, cloud.questIndex) : player.questIndex;
   player.questProgress = typeof cloud.questProgress === 'number' ? Math.max(0, cloud.questProgress) : player.questProgress;
   if (Array.isArray(cloud.inventory) && cloud.inventory.length > 0) {
@@ -2911,6 +4201,19 @@ function applyCloudSaveData(cloud: Partial<PlayerState>): void {
   if (cloud.starLevels && typeof cloud.starLevels === 'object') {
     player.starLevels = { ...cloud.starLevels };
   }
+  player.equippedPet = cloud.equippedPet && PET_DEFS[cloud.equippedPet] ? cloud.equippedPet : null;
+  if (Array.isArray(cloud.pets)) {
+    player.pets = cloud.pets
+      .filter((pt) => pt && PET_DEFS[pt.id])
+      .map((pt) => ({ id: pt.id, lv: Math.max(1, Math.min(10, pt.lv || 1)), xp: Math.max(0, pt.xp || 0) }));
+  }
+  player.activeTitle = cloud.activeTitle && TITLE_DEFS[cloud.activeTitle] ? cloud.activeTitle : null;
+  if (Array.isArray(cloud.unlockedTitles)) {
+    player.unlockedTitles = cloud.unlockedTitles.filter((t) => typeof t === 'string' && TITLE_DEFS[t]);
+  }
+  if (Array.isArray(cloud.claimedAchievements)) {
+    player.claimedAchievements = cloud.claimedAchievements.filter((a) => typeof a === 'string');
+  }
   if (typeof cloud.dailyUnlockedDay === 'number') player.dailyUnlockedDay = Math.max(1, Math.min(7, cloud.dailyUnlockedDay));
   if (Array.isArray(cloud.dailyClaimedDays)) player.dailyClaimedDays = [...cloud.dailyClaimedDays];
   if (Array.isArray(cloud.eventClaimedIds)) player.eventClaimedIds = [...cloud.eventClaimedIds];
@@ -2918,6 +4221,7 @@ function applyCloudSaveData(cloud: Partial<PlayerState>): void {
   syncPotionCount(player);
   const stats = computeEffectiveStats(player);
   player.hp = typeof cloud.hp === 'number' ? Math.max(1, Math.min(stats.maxHp, cloud.hp)) : stats.maxHp;
+  player.mp = typeof cloud.mp === 'number' ? Math.max(0, Math.min(stats.maxMp, cloud.mp)) : stats.maxMp;
   enemies = [];
   drops = [];
   updateMapRespawns(player.mapId, enemies, mapSpawns[player.mapId], 0, true);
@@ -2932,7 +4236,7 @@ subscribeAuth((user) => {
   syncOnlineBadges();
 
   void getAuthIdToken().then((token) => {
-    net.sendIdentityAndState(buildLocalWireState(), token);
+    net.sendIdentityAndState(buildLocalWireState(), token, getNetMeta());
   });
 
   if (user && user.isGm) {
@@ -2945,7 +4249,7 @@ subscribeAuth((user) => {
         if (cloud) {
           applyCloudSaveData(cloud);
           void getAuthIdToken().then((token) => {
-            net.sendIdentityAndState(buildLocalWireState(), token);
+            net.sendIdentityAndState(buildLocalWireState(), token, getNetMeta());
           });
           toast(`โหลดข้อมูลคลาวด์ของ ${user.displayName} แล้ว`);
         } else {
@@ -2963,7 +4267,7 @@ subscribeAuth((user) => {
 // Boot
 renderAuthContainers();
 updateMapRespawns(player.mapId, enemies, mapSpawns[player.mapId], 0, true);
-net.connect(buildLocalWireState(), null);
+net.connect(buildLocalWireState(), null, getNetMeta());
 syncOnlineBadges();
 syncHud(true);
 

@@ -5,7 +5,10 @@ import type {
   EquipSlot,
   EventMissionDef,
   ItemDef,
+  JobId,
+  PetDef,
   PlayerState,
+  TitleDef,
 } from './types';
 
 export const ITEMS: Record<string, ItemDef> = {
@@ -33,6 +36,18 @@ export const ITEMS: Record<string, ItemDef> = {
     sellPrice: 35,
     desc: 'ดาบสลักลายใบเมเปิลสีทอง คมกริบและน้ำหนักเบา',
     iconKey: 'sword_maple',
+  },
+  thornfang_blade: {
+    id: 'thornfang_blade',
+    name: 'ดาบหนามเขี้ยวมรกต',
+    category: 'equip',
+    rarity: 'rare',
+    slot: 'weapon',
+    atkBonus: 11,
+    critBonus: 0.07,
+    sellPrice: 60,
+    desc: 'ดาบหลอมจากวัตถุดิบป่าเมเปิล คมกริบและเสริมคริติคอลสูง',
+    iconKey: 'sword_thorn',
   },
   ember_greatsword: {
     id: 'ember_greatsword',
@@ -135,6 +150,35 @@ export const ITEMS: Record<string, ItemDef> = {
     desc: 'เข็มกลัดเกียรติยศแห่ง Maple Village เพิ่มพลังทุกด้าน',
     iconKey: 'badge_maple',
   },
+  frost_heart_badge: {
+    id: 'frost_heart_badge',
+    name: 'ตราหัวใจเหมันต์',
+    category: 'equip',
+    rarity: 'epic',
+    slot: 'badge',
+    atkBonus: 7,
+    defBonus: 5,
+    hpBonus: 55,
+    mpBonus: 20,
+    critBonus: 0.05,
+    sellPrice: 95,
+    desc: 'ตราผลึกน้ำแข็งที่หลอมจากเขี้ยวอสูรและปีกค้างคาวถ้ำ',
+    iconKey: 'badge_frost',
+  },
+  slime_ring: {
+    id: 'slime_ring',
+    name: 'แหวนคริสตัลสไลม์',
+    category: 'equip',
+    rarity: 'rare',
+    slot: 'ring',
+    atkBonus: 3,
+    defBonus: 2,
+    hpBonus: 30,
+    critBonus: 0.04,
+    sellPrice: 45,
+    desc: 'แหวนแร่มรกตจากเจลลี่สไลม์ ช่วยเสริมพลังชีวิตและคริ',
+    iconKey: 'ring_slime',
+  },
   star_ring: {
     id: 'star_ring',
     name: 'แหวนดาวเมเปิล',
@@ -148,6 +192,21 @@ export const ITEMS: Record<string, ItemDef> = {
     desc: 'แหวนประกายดาวเพิ่มโอกาสคริติคอลอย่างมหาศาล',
     iconKey: 'ring_star',
   },
+  abyss_crown_ring: {
+    id: 'abyss_crown_ring',
+    name: 'แหวนมงกุฎอเวจี',
+    category: 'equip',
+    rarity: 'legendary',
+    slot: 'ring',
+    atkBonus: 13,
+    defBonus: 5,
+    hpBonus: 80,
+    mpBonus: 35,
+    critBonus: 0.12,
+    sellPrice: 240,
+    desc: 'แหวนจักรพรรดิแห่งเงามืด หลอมจากแกนพลังงานเงาและเขี้ยวหมาป่า',
+    iconKey: 'ring_abyss',
+  },
 
   // === USE: CONSUMABLES ===
   red_potion: {
@@ -160,15 +219,37 @@ export const ITEMS: Record<string, ItemDef> = {
     desc: 'ฟื้นฟูพลังชีวิต +45 HP ทันที (กด [H] เพื่อใช้ด่วน)',
     iconKey: 'potion_red',
   },
+  mana_potion: {
+    id: 'mana_potion',
+    name: 'ยาฟื้นฟูมานาสีฟ้า',
+    category: 'use',
+    rarity: 'common',
+    healMp: 60,
+    sellPrice: 6,
+    desc: 'ฟื้นฟูพลังเวท +60 MP ทันทีสำหรับสกิลขั้นสูง',
+    iconKey: 'potion_mana',
+  },
   elixir: {
     id: 'elixir',
     name: 'น้ำยาอีลิกเซอร์เมเปิล',
     category: 'use',
     rarity: 'rare',
     healHp: 140,
+    healMp: 40,
     sellPrice: 18,
-    desc: 'น้ำยาวิเศษระดับสูง ฟื้นฟูพลังชีวิต +140 HP',
+    desc: 'น้ำยาวิเศษระดับสูง ฟื้นฟู +140 HP และ +40 MP',
     iconKey: 'potion_elixir',
+  },
+  hero_elixir: {
+    id: 'hero_elixir',
+    name: 'น้ำยาวีรบุรุษแห่งแสง',
+    category: 'use',
+    rarity: 'epic',
+    healHp: 180,
+    healMp: 80,
+    sellPrice: 35,
+    desc: 'สุดยอดอีลิกเซอร์ ฟื้นฟูทันที +180 HP และ +80 MP',
+    iconKey: 'potion_hero',
   },
   maple_syrup: {
     id: 'maple_syrup',
@@ -180,6 +261,25 @@ export const ITEMS: Record<string, ItemDef> = {
     sellPrice: 20,
     desc: 'บัฟพิเศษเพิ่ม ATK +10 เป็นเวลา 25 วินาที',
     iconKey: 'potion_syrup',
+  },
+  pet_snack: {
+    id: 'pet_snack',
+    name: 'ขนมสัตว์เลี้ยงเมเปิล',
+    category: 'use',
+    rarity: 'rare',
+    petXp: 45,
+    sellPrice: 12,
+    desc: 'อาหารโปรดของสัตว์เลี้ยงคู่หู เพิ่ม Pet EXP +45 ทันที',
+    iconKey: 'pet_snack',
+  },
+  star_scroll: {
+    id: 'star_scroll',
+    name: 'คัมภีร์เสริมดาว Star Scroll',
+    category: 'use',
+    rarity: 'epic',
+    sellPrice: 55,
+    desc: 'ตีบวกอุปกรณ์ที่สวมใส่อยู่ +1★ ฟรี (สูงสุด 12★) ใช้ในหน้าสวมใส่ [C]',
+    iconKey: 'scroll_star',
   },
   town_scroll: {
     id: 'town_scroll',
@@ -199,7 +299,7 @@ export const ITEMS: Record<string, ItemDef> = {
     category: 'etc',
     rarity: 'common',
     sellPrice: 5,
-    desc: 'ของดรอปจากสไลม์ เด้งดึ๋ง ขายแลกเหรียญ Meso ได้',
+    desc: 'ของดรอปจากสไลม์ ใช้หลอมสร้างหรือขายแลก Meso ได้',
     iconKey: 'etc_slime',
   },
   shroom_cap: {
@@ -208,7 +308,7 @@ export const ITEMS: Record<string, ItemDef> = {
     category: 'etc',
     rarity: 'common',
     sellPrice: 7,
-    desc: 'หมวกเห็ดสีส้มสุดน่ารักของ Orange Mushroom',
+    desc: 'หมวกเห็ดสีส้มสุดน่ารัก ใช้หลอมสร้างอาวุธหรือขายได้',
     iconKey: 'etc_shroom',
   },
   bat_wing: {
@@ -217,7 +317,7 @@ export const ITEMS: Record<string, ItemDef> = {
     category: 'etc',
     rarity: 'rare',
     sellPrice: 11,
-    desc: 'ปีกค้างคาวหายาก ขายในกระเป๋าได้ราคาดี',
+    desc: 'ปีกค้างคาวหายาก ใช้หลอมตราหัวใจเหมันต์หรือขายได้',
     iconKey: 'etc_bat',
   },
   frost_fang: {
@@ -226,7 +326,7 @@ export const ITEMS: Record<string, ItemDef> = {
     category: 'etc',
     rarity: 'rare',
     sellPrice: 16,
-    desc: 'เขี้ยวเย็นเฉียบของอสูรหิมะแห่ง Frostpeak',
+    desc: 'เขี้ยวเย็นเฉียบของอสูรหิมะ ใช้หลอมเครื่องประดับระดับสูง',
     iconKey: 'etc_fang',
   },
   shadow_core: {
@@ -235,8 +335,204 @@ export const ITEMS: Record<string, ItemDef> = {
     category: 'etc',
     rarity: 'epic',
     sellPrice: 26,
-    desc: 'อัญมณีทมิฬจาก Shadow Citadel มีมูลค่าสูงมาก',
+    desc: 'อัญมณีทมิฬจาก Shadow Citadel วัตถุดิบหลอมระดับตำนาน',
     iconKey: 'etc_core',
+  },
+};
+
+export interface JobDef {
+  id: JobId;
+  name: string;
+  thaiName: string;
+  reqLv: number;
+  desc: string;
+  atkBonus: number;
+  defBonus: number;
+  hpBonus: number;
+  mpBonus: number;
+  critBonus: number;
+  speedBonus: number;
+  ultimateName: string;
+  ultimateDesc: string;
+  accentColor: string;
+}
+
+export const JOB_DEFS: Record<JobId, JobDef> = {
+  beginner: {
+    id: 'beginner',
+    name: 'Beginner',
+    thaiName: 'นักผจญภัยฝึกหัด',
+    reqLv: 1,
+    desc: 'สายพื้นฐานสมดุล สามารถเปลี่ยนอาชีพได้เมื่อถึง Lv.3',
+    atkBonus: 0,
+    defBonus: 0,
+    hpBonus: 0,
+    mpBonus: 0,
+    critBonus: 0,
+    speedBonus: 0,
+    ultimateName: 'Maple Impact',
+    ultimateDesc: 'ระเบิดพลังเมเปิลรอบตัว สร้างความเสียหายและสตั๊นมอนสเตอร์',
+    accentColor: '#9be8ff',
+  },
+  warrior: {
+    id: 'warrior',
+    name: 'Heroic Knight',
+    thaiName: 'อัศวินดาบใหญ่ (Warrior)',
+    reqLv: 3,
+    desc: 'จอมพลังระยะประชิด ATK +4 · DEF +3 · HP +45 · สกิล [3] พสุธากัมปนาทสตั๊นศัตรู',
+    atkBonus: 4,
+    defBonus: 3,
+    hpBonus: 45,
+    mpBonus: 10,
+    critBonus: 0.02,
+    speedBonus: 0,
+    ultimateName: 'Earthshatter Cleave',
+    ultimateDesc: 'ฟันคลื่นพสุธา 2.7x รุนแรงและติดสถานะสตั๊น 2.2 วินาที',
+    accentColor: '#ff7a45',
+  },
+  ranger: {
+    id: 'ranger',
+    name: 'Wind Ranger',
+    thaiName: 'พรานสายลม (Ranger)',
+    reqLv: 3,
+    desc: 'ว่องไวคริโหด CRIT +8% · Speed +26 · ATK +2 · สกิล [3] พายุศรเหมันต์ลดความเร็วศัตรู',
+    atkBonus: 2,
+    defBonus: 1,
+    hpBonus: 15,
+    mpBonus: 20,
+    critBonus: 0.08,
+    speedBonus: 26,
+    ultimateName: 'Tempest Arrow Rain',
+    ultimateDesc: 'ระดมลูกธนูน้ำแข็งระยะไกล 2.4x + แช่แข็งลดความเร็วศัตรู 4 วินาที',
+    accentColor: '#4be384',
+  },
+  mage: {
+    id: 'mage',
+    name: 'Arcane Mage',
+    thaiName: 'มหาจอมเวท (Mage)',
+    reqLv: 3,
+    desc: 'เวทมนตร์ทำลายล้าง MP +50 · ATK +5 · สกิล [3] อุกกาบาตเพลิงเผาไหม้ต่อเนื่อง',
+    atkBonus: 5,
+    defBonus: 0,
+    hpBonus: 10,
+    mpBonus: 50,
+    critBonus: 0.05,
+    speedBonus: 8,
+    ultimateName: 'Meteor Inferno',
+    ultimateDesc: 'อัญเชิญอุกกาบาต 2.8x รอบตัว + เผาไหม้ Burn ต่อเนื่อง 4 วินาที',
+    accentColor: '#b978ff',
+  },
+};
+
+export const PET_DEFS: Record<string, PetDef> = {
+  slime_pet: {
+    id: 'slime_pet',
+    name: 'เบบี้คริสตัลสไลม์',
+    rarity: 'common',
+    desc: 'สัตว์เลี้ยงดูดของดรอปอัตโนมัติ + เสริม HP & ATK เบื้องต้น',
+    atkBonus: 2,
+    hpBonus: 20,
+    critBonus: 0.02,
+    mesoBonusPct: 8,
+    baseLootRadius: 150,
+    costCoin: 90,
+    colorPrimary: '#4ad2f7',
+    colorAccent: '#b8fbff',
+  },
+  shroom_pet: {
+    id: 'shroom_pet',
+    name: 'เห็ดน้อยผู้พิทักษ์',
+    rarity: 'rare',
+    desc: 'เห็ดส้มคู่ใจ ดูดไอเทมกว้างขึ้นและช่วยเพิ่มโบนัส Meso +15%',
+    atkBonus: 4,
+    hpBonus: 35,
+    critBonus: 0.03,
+    mesoBonusPct: 15,
+    baseLootRadius: 185,
+    costCoin: 180,
+    colorPrimary: '#f27229',
+    colorAccent: '#ffe5a8',
+  },
+  wolf_pet: {
+    id: 'wolf_pet',
+    name: 'ลูกหมาป่าเหมันต์',
+    rarity: 'epic',
+    desc: 'หมาป่าน้อยแห่ง Frostpeak เพิ่มโอกาสคริและพลังโจมตีสูง',
+    atkBonus: 7,
+    hpBonus: 50,
+    critBonus: 0.06,
+    mesoBonusPct: 20,
+    baseLootRadius: 220,
+    costCoin: 340,
+    colorPrimary: '#73d4ff',
+    colorAccent: '#ffffff',
+  },
+  dragon_pet: {
+    id: 'dragon_pet',
+    name: 'มังกรทองเมเปิล',
+    rarity: 'legendary',
+    desc: 'สุดยอดสัตว์เลี้ยงระดับตำนาน ดูดไอเทมแทบทั้งจอ + โบนัส Meso +30%',
+    atkBonus: 12,
+    hpBonus: 90,
+    critBonus: 0.09,
+    mesoBonusPct: 30,
+    baseLootRadius: 280,
+    costCoin: 650,
+    colorPrimary: '#ffba38',
+    colorAccent: '#ffeaa1',
+  },
+};
+
+export const TITLE_DEFS: Record<string, TitleDef> = {
+  title_slayer: {
+    id: 'title_slayer',
+    name: 'นักล่ามือฉมัง',
+    color: '#7de8ff',
+    atkBonus: 3,
+    defBonus: 1,
+    hpBonus: 20,
+    critBonus: 0.02,
+    desc: 'กำจัดมอนสเตอร์ครบ 20 ตัว',
+  },
+  title_boss_bane: {
+    id: 'title_boss_bane',
+    name: 'ผู้พิชิตบอสเมเปิล',
+    color: '#ff9c54',
+    atkBonus: 6,
+    defBonus: 3,
+    hpBonus: 45,
+    critBonus: 0.04,
+    desc: 'ปราบบอสครบ 3 ตัว',
+  },
+  title_star_master: {
+    id: 'title_star_master',
+    name: 'ปรมาจารย์ตีบวก',
+    color: '#ffe270',
+    atkBonus: 5,
+    defBonus: 4,
+    hpBonus: 40,
+    critBonus: 0.05,
+    desc: 'ตีบวกอุปกรณ์ถึง 5★ ขึ้นไป',
+  },
+  title_arena_king: {
+    id: 'title_arena_king',
+    name: 'ราชันย์แห่งอารีนา',
+    color: '#e08aff',
+    atkBonus: 10,
+    defBonus: 5,
+    hpBonus: 80,
+    critBonus: 0.07,
+    desc: 'พิชิต Maple Arena ครบทั้ง 5 เวฟ',
+  },
+  title_pet_whisperer: {
+    id: 'title_pet_whisperer',
+    name: 'เพื่อนแท้สัตว์วิเศษ',
+    color: '#7ef7b2',
+    atkBonus: 4,
+    defBonus: 2,
+    hpBonus: 50,
+    critBonus: 0.03,
+    desc: 'ครอบครองสัตว์เลี้ยงคู่หูครบ 2 ตัว',
   },
 };
 
@@ -301,13 +597,19 @@ export interface EffectiveStats {
   atk: number;
   def: number;
   maxHp: number;
+  maxMp: number;
   critChance: number;
+  moveSpeed: number;
+  skillDmgMult: number;
+  mesoMult: number;
   gearAtk: number;
   gearDef: number;
   gearHp: number;
   buffAtk: number;
   xpMultiplier: number;
 }
+
+export const MAX_STAR_FORCE = 12;
 
 export function getStarBonusForSlot(slot: EquipSlot, stars: number): { atk: number; def: number; hp: number } {
   if (stars <= 0) return { atk: 0, def: 0, hp: 0 };
@@ -321,6 +623,7 @@ export function computeEffectiveStats(p: PlayerState): EffectiveStats {
   let gearAtk = 0;
   let gearDef = 0;
   let gearHp = 0;
+  let gearMp = 0;
   let critChance = 0.16;
 
   const slots: EquipSlot[] = ['weapon', 'armor', 'badge', 'ring'];
@@ -334,19 +637,77 @@ export function computeEffectiveStats(p: PlayerState): EffectiveStats {
     gearAtk += (def.atkBonus ?? 0) + starBonus.atk;
     gearDef += (def.defBonus ?? 0) + starBonus.def;
     gearHp += (def.hpBonus ?? 0) + starBonus.hp;
+    gearMp += def.mpBonus ?? 0;
     critChance += def.critBonus ?? 0;
+  }
+
+  // Job Class bonuses
+  const jobDef = JOB_DEFS[p.job || 'beginner'] || JOB_DEFS.beginner;
+  const apStats = p.stats || { str: 0, dex: 0, vit: 0, luk: 0 };
+  const apAtk = (apStats.str || 0) * 2 + (apStats.dex || 0);
+  const apDef = Math.floor((apStats.vit || 0) / 2);
+  const apHp = (apStats.vit || 0) * 12;
+  const apCrit = (apStats.dex || 0) * 0.01 + (apStats.luk || 0) * 0.02;
+  const apMesoPct = (apStats.luk || 0) * 2;
+
+  // Passive Mastery skill
+  const masteryLv = p.skillLevels?.mastery ?? 0;
+  const masteryAtk = masteryLv * 3;
+  const masteryCrit = masteryLv * 0.02;
+
+  // Pet companion bonus (scales slightly with pet level)
+  let petAtk = 0;
+  let petHp = 0;
+  let petCrit = 0;
+  let petMesoPct = 0;
+  if (p.equippedPet && PET_DEFS[p.equippedPet]) {
+    const petDef = PET_DEFS[p.equippedPet];
+    const petInst = (p.pets || []).find((pt) => pt.id === p.equippedPet);
+    const petLv = petInst ? Math.max(1, petInst.lv) : 1;
+    const lvScale = 1 + (petLv - 1) * 0.15;
+    petAtk = Math.round(petDef.atkBonus * lvScale);
+    petHp = Math.round(petDef.hpBonus * lvScale);
+    petCrit = petDef.critBonus;
+    petMesoPct = petDef.mesoBonusPct + (petLv - 1) * 2;
+  }
+
+  // Equippable Title bonus
+  let titleAtk = 0;
+  let titleDef = 0;
+  let titleHp = 0;
+  let titleCrit = 0;
+  if (p.activeTitle && TITLE_DEFS[p.activeTitle]) {
+    const tDef = TITLE_DEFS[p.activeTitle];
+    titleAtk = tDef.atkBonus;
+    titleDef = tDef.defBonus;
+    titleHp = tDef.hpBonus;
+    titleCrit = tDef.critBonus;
   }
 
   let buffAtk = 0;
   if (p.syrupTimer > 0) buffAtk += 10;
-  if (p.blessingTimer > 0) buffAtk += 6 + Math.floor(p.lv * 0.5);
+  if (p.blessingTimer > 0) {
+    const blessLv = Math.max(1, p.skillLevels?.blessing ?? 1);
+    buffAtk += 6 + Math.floor(p.lv * 0.5) + (blessLv - 1) * 3;
+  }
   if (p.feverTimer > 0) buffAtk += 6;
 
+  // Combo bonus (every 5 combo hits adds +5% skill/attack punch up to +25%)
+  const comboSteps = Math.min(5, Math.floor((p.comboCount || 0) / 5));
+  const skillDmgMult = 1 + comboSteps * 0.05;
+
+  const baseMaxMp = typeof p.maxMp === 'number' && p.maxMp > 0 ? p.maxMp : 60;
+  const moveSpeed = (p.blessingTimer > 0 ? 265 : 235) + jobDef.speedBonus + Math.min(30, (apStats.dex || 0) * 1.5);
+
   return {
-    atk: p.atk + gearAtk + buffAtk,
-    def: p.def + gearDef,
-    maxHp: p.maxHp + gearHp,
-    critChance: Math.min(0.65, critChance),
+    atk: p.atk + gearAtk + buffAtk + jobDef.atkBonus + apAtk + masteryAtk + petAtk + titleAtk,
+    def: p.def + gearDef + jobDef.defBonus + apDef + titleDef,
+    maxHp: p.maxHp + gearHp + jobDef.hpBonus + apHp + petHp + titleHp,
+    maxMp: baseMaxMp + gearMp + jobDef.mpBonus,
+    critChance: Math.min(0.75, critChance + jobDef.critBonus + apCrit + masteryCrit + petCrit + titleCrit),
+    moveSpeed,
+    skillDmgMult,
+    mesoMult: 1 + (apMesoPct + petMesoPct) / 100,
     gearAtk,
     gearDef,
     gearHp,
@@ -411,6 +772,7 @@ export function equipItem(p: PlayerState, itemId: string): { ok: boolean; msg: s
   p.equipped[slot] = itemId;
   const stats = computeEffectiveStats(p);
   p.hp = Math.min(stats.maxHp, p.hp + (def.hpBonus ?? 0));
+  p.mp = Math.min(stats.maxMp, (p.mp ?? stats.maxMp) + (def.mpBonus ?? 0));
   return { ok: true, msg: `สวมใส่ ${def.name} แล้ว!` };
 }
 
@@ -422,6 +784,7 @@ export function unequipSlot(p: PlayerState, slot: EquipSlot): { ok: boolean; msg
   addItemToInventory(p, curId, 1, false);
   const stats = computeEffectiveStats(p);
   p.hp = Math.min(stats.maxHp, p.hp);
+  p.mp = Math.min(stats.maxMp, p.mp ?? stats.maxMp);
   return { ok: true, msg: `ถอด ${def?.name || curId} เก็บเข้ากระเป๋า` };
 }
 
@@ -435,8 +798,8 @@ export function starForceSlot(p: PlayerState, slot: EquipSlot): { ok: boolean; n
     return { ok: false, newStars: 0, msg: 'กรุณาสวมใส่อุปกรณ์ก่อนตีบวก' };
   }
   const cur = p.starLevels[itemId] ?? 0;
-  if (cur >= 10) {
-    return { ok: false, newStars: cur, msg: 'อัปเกรด Star Force สูงสุด 10★ แล้ว!' };
+  if (cur >= MAX_STAR_FORCE) {
+    return { ok: false, newStars: cur, msg: `อัปเกรด Star Force สูงสุด ${MAX_STAR_FORCE}★ แล้ว!` };
   }
   const cost = getStarForceCost(cur);
   if (p.coin < cost) {
@@ -450,6 +813,27 @@ export function starForceSlot(p: PlayerState, slot: EquipSlot): { ok: boolean; n
     p.hp = Math.min(stats.maxHp, p.hp + 10);
   }
   return { ok: true, newStars: next, msg: `ตีบวก ${ITEMS[itemId].name} สำเร็จ ★${next}!` };
+}
+
+export function useStarScroll(p: PlayerState, slot: EquipSlot): { ok: boolean; newStars: number; msg: string } {
+  const itemId = p.equipped[slot];
+  if (!itemId || !ITEMS[itemId]) {
+    return { ok: false, newStars: 0, msg: 'กรุณาสวมใส่อุปกรณ์ก่อนใช้คัมภีร์' };
+  }
+  const cur = p.starLevels[itemId] ?? 0;
+  if (cur >= MAX_STAR_FORCE) {
+    return { ok: false, newStars: cur, msg: `อุปกรณ์นี้ตีบวกเต็ม ${MAX_STAR_FORCE}★ แล้ว` };
+  }
+  if (!removeItemFromInventory(p, 'star_scroll', 1)) {
+    return { ok: false, newStars: cur, msg: 'ไม่มีคัมภีร์เสริมดาว Star Scroll' };
+  }
+  const next = cur + 1;
+  p.starLevels[itemId] = next;
+  const stats = computeEffectiveStats(p);
+  if (slot === 'armor') {
+    p.hp = Math.min(stats.maxHp, p.hp + 10);
+  }
+  return { ok: true, newStars: next, msg: `ใช้ Star Scroll เสริมดาว ${ITEMS[itemId].name} สำเร็จ ★${next}!` };
 }
 
 export function sellInventoryItem(

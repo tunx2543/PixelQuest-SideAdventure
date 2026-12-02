@@ -40,6 +40,22 @@ export function getItemSvg(iconKey: string): string {
       return `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10 6l12 4-6 17-7-10z" fill="#bdf2ff" stroke="#22516b" stroke-width="1.8"/><path d="M14 10l4 2-3 9" stroke="#ffffff" stroke-width="1.6" fill="none"/></svg>`;
     case 'etc_core':
       return `<svg viewBox="0 0 32 32" aria-hidden="true"><polygon points="16,4 26,16 16,28 6,16" fill="#9a5ff0" stroke="#231040" stroke-width="1.8"/><polygon points="16,9 21,16 16,23 11,16" fill="#f3bfff"/></svg>`;
+    case 'sword_thorn':
+      return `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M23 3l6 6-14 14-6-6z" fill="#3fcf78" stroke="#103b22" stroke-width="1.8"/><path d="M18 8l4 4-8 8-4-4z" fill="#a8ffcb"/><path d="M7 21l4 4-5 4-3-3z" fill="#4f3728" stroke="#1f120b" stroke-width="1.6"/></svg>`;
+    case 'ring_slime':
+      return `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="18" r="8" fill="none" stroke="#4ad2f7" stroke-width="3.6"/><circle cx="16" cy="18" r="8" fill="none" stroke="#144d63" stroke-width="1"/><circle cx="16" cy="9" r="4.5" fill="#70f3ff" stroke="#144d63" stroke-width="1.4"/></svg>`;
+    case 'badge_frost':
+      return `<svg viewBox="0 0 32 32" aria-hidden="true"><polygon points="16,3 27,10 27,22 16,29 5,22 5,10" fill="#2c648f" stroke="#a6f2ff" stroke-width="2"/><polygon points="16,8 21,16 16,24 11,16" fill="#9cf3ff"/></svg>`;
+    case 'ring_abyss':
+      return `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="18" r="8.2" fill="none" stroke="#c870ff" stroke-width="3.8"/><path d="M11 10l5-6 5 6-5 4z" fill="#ffd966" stroke="#3c175e" stroke-width="1.4"/></svg>`;
+    case 'potion_mana':
+      return `<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="13" y="4" width="6" height="4" rx="1" fill="#c9935b" stroke="#4d2c12" stroke-width="1.4"/><path d="M12 8h8v3l5 6a6 6 0 0 1-5 9H12a6 6 0 0 1-5-9l5-6z" fill="#3f8cff" stroke="#102754" stroke-width="1.8"/><path d="M11 17c2-2 8-2 10 0" stroke="#b8dcff" stroke-width="1.8" fill="none"/></svg>`;
+    case 'potion_hero':
+      return `<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="13" y="3" width="6" height="4" rx="1" fill="#ffd966" stroke="#5c4212" stroke-width="1.4"/><path d="M11 7h10v3l5 7a6 6 0 0 1-5 10H11a6 6 0 0 1-5-10l5-7z" fill="#a855f7" stroke="#2f104d" stroke-width="1.8"/><circle cx="16" cy="18" r="4" fill="#ffe89e"/></svg>`;
+    case 'pet_snack':
+      return `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 14c0-4 3-7 8-7s8 3 8 7l2 6c1 3-1 6-5 6H11c-4 0-6-3-5-6z" fill="#f5a647" stroke="#5e2c0c" stroke-width="1.8"/><circle cx="13" cy="16" r="1.8" fill="#5e2c0c"/><circle cx="19" cy="16" r="1.8" fill="#5e2c0c"/><path d="M13 20c2 1.5 4 1.5 6 0" stroke="#5e2c0c" stroke-width="1.6" fill="none"/></svg>`;
+    case 'scroll_star':
+      return `<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="5" width="20" height="22" rx="3" fill="#fff0c4" stroke="#995b14" stroke-width="1.8"/><path d="M16 9l2 4.2 4.6.7-3.3 3.2.8 4.6-4.1-2.2-4.1 2.2.8-4.6-3.3-3.2 4.6-.7z" fill="#ffae2b" stroke="#6b3408" stroke-width="1.2"/></svg>`;
     default:
       return `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10" fill="#ffd242" stroke="#8a5a10" stroke-width="2"/></svg>`;
   }

@@ -8,17 +8,23 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  collection,
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
   getFirestore,
+  limit,
+  orderBy,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { buildSanitizedCloudSave, isGmDevEmail, sanitizeDisplayName } from './multiplayer';
-import type { AuthUserSummary, PlayerState } from './types';
+import { buildSanitizedCloudSave, clampNumber, isGmDevEmail, isValidJobId, sanitizeDisplayName } from './multiplayer';
+import { computePowerScore } from './progression';
+import type { AuthUserSummary, LeaderboardEntry, PlayerState } from './types';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -198,5 +204,59 @@ export async function saveCloudPlayerSave(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function upsertLeaderboardEntry(
+  uid: string,
+  displayName: string,
+  player: PlayerState,
+  isGm: boolean
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) return;
+  const path = `leaderboards/${uid}`;
+  const ref = doc(db, 'leaderboards', uid);
+  const safeGm = Boolean(isGm && isGmDevEmail(auth.currentUser.email, auth.currentUser.emailVerified));
+  const payload = {
+    uid: uid.slice(0, 128),
+    displayName: sanitizeDisplayName(displayName),
+    job: isValidJobId(player.job) ? player.job : 'beginner',
+    lv: Math.round(clampNumber(player.lv, 1, 999, 1)),
+    powerScore: Math.round(clampNumber(computePowerScore(player), 0, 10000000, 100)),
+    bossKills: Math.round(clampNumber(player.bossKills, 0, 1000000, 0)),
+    bestArenaWave: Math.round(clampNumber(player.bestArenaWave, 0, 10, 0)),
+    activeTitle: player.activeTitle ? player.activeTitle.slice(0, 40) : null,
+    isGm: safeGm,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchTopLeaderboard(maxRows = 20): Promise<LeaderboardEntry[]> {
+  try {
+    const q = query(collection(db, 'leaderboards'), orderBy('powerScore', 'desc'), limit(maxRows));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        uid: typeof data.uid === 'string' ? data.uid : d.id,
+        displayName: sanitizeDisplayName(data.displayName),
+        job: isValidJobId(data.job) ? data.job : 'beginner',
+        lv: typeof data.lv === 'number' ? data.lv : 1,
+        powerScore: typeof data.powerScore === 'number' ? data.powerScore : 0,
+        bossKills: typeof data.bossKills === 'number' ? data.bossKills : 0,
+        bestArenaWave: typeof data.bestArenaWave === 'number' ? data.bestArenaWave : 0,
+        activeTitle: typeof data.activeTitle === 'string' ? data.activeTitle : null,
+        isGm: Boolean(data.isGm),
+        online: false,
+      };
+    });
+  } catch {
+    return [];
   }
 }

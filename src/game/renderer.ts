@@ -1,4 +1,5 @@
 import { CANVAS_H, CANVAS_W } from './maps';
+import { PET_DEFS, TITLE_DEFS } from './systems';
 import type {
   Drop,
   Enemy,
@@ -38,6 +39,8 @@ export interface RenderContext {
   ambientParticles: { x: number; y: number; vx: number; vy: number; size: number; phase: number }[];
   attackTimer: number;
   skill1Timer: number;
+  skill3Timer: number;
+  petPos: { x: number; y: number } | null;
   effectiveMaxHp: number;
   nearPortal: Portal | null;
   nearNpc: NpcDef | null;
@@ -598,13 +601,34 @@ function drawNpcs(
       ctx.fillRect(x - 12, y - 58, 24, 9);
       ctx.fillStyle = npc.hatColor;
       ctx.fillRect(x - 4, y - 66, 8, 9);
+    } else if (npc.id === 'bronz') {
+      // Blacksmith leather apron, goggles, and forge hammer
+      ctx.fillStyle = '#633720';
+      ctx.fillRect(x - 9, y - 32, 18, 22);
+      ctx.fillStyle = '#ff9a3d';
+      ctx.fillRect(x - 11, y - 57, 22, 6);
+      ctx.fillStyle = '#52c4ff';
+      ctx.fillRect(x - 8, y - 56, 6, 4);
+      ctx.fillRect(x + 2, y - 56, 6, 4);
+      ctx.fillStyle = '#7c4c2a';
+      ctx.fillRect(x - 17, y - 40, 4, 24);
+      ctx.fillStyle = '#a2b2c4';
+      ctx.fillRect(x - 21, y - 46, 12, 8);
     }
 
     if (showTags) {
       // Floating Quest / Role Bubble above head (vector-drawn icons so Linux Chromium always renders crisply)
       const badgeY = y - 76 + Math.sin(simTime * 5) * 3;
       ctx.fillStyle =
-        npc.role === 'quest' ? (questReady ? '#ffe26a' : '#ff9947') : npc.role === 'shop' ? '#ffd95e' : '#75e6ff';
+        npc.role === 'quest'
+          ? questReady
+            ? '#ffe26a'
+            : '#ff9947'
+          : npc.role === 'shop'
+            ? '#ffd95e'
+            : npc.role === 'forge'
+              ? '#ff7d3b'
+              : '#75e6ff';
       ctx.beginPath();
       ctx.arc(x, badgeY, 11, 0, Math.PI * 2);
       ctx.fill();
@@ -625,6 +649,11 @@ function drawNpcs(
         ctx.fillRect(x - 2, badgeY - 6, 4, 4);
         ctx.fillStyle = '#fff9d6';
         ctx.fillRect(x - 2, badgeY, 2, 3);
+      } else if (npc.role === 'forge') {
+        // Anvil/hammer vector icon
+        ctx.fillStyle = '#131d2e';
+        ctx.fillRect(x - 5, badgeY - 5, 10, 4);
+        ctx.fillRect(x - 1.5, badgeY - 1, 3, 7);
       } else {
         // Warp compass/portal star vector icon
         ctx.strokeStyle = '#131d2e';
@@ -1560,6 +1589,33 @@ function drawEnemies(
         ctx.fillStyle = '#9cffb4';
         ctx.fillText(`[ELITE] ${e.name}`, x + e.w / 2, by - 7);
       }
+
+      // Status Effects (Burn, Frost Slow, Stun)
+      const cxE = x + e.w / 2;
+      if (e.burnTimer && e.burnTimer > 0) {
+        ctx.fillStyle = '#ff7b29';
+        const fOff = Math.sin(simTime * 16 + e.phaseOffset) * 3;
+        ctx.beginPath();
+        ctx.arc(cxE - 8, y + 6 + fOff, 4, 0, Math.PI * 2);
+        ctx.arc(cxE + 8, y + 8 - fOff, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (e.slowTimer && e.slowTimer > 0) {
+        ctx.strokeStyle = '#73e8ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(cxE, e.surfaceY - 3, e.w * 0.48, 7, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (e.stunTimer && e.stunTimer > 0) {
+        for (let s = 0; s < 3; s++) {
+          const ang = simTime * 7 + (s * Math.PI * 2) / 3;
+          const sx = cxE + Math.cos(ang) * 14;
+          const sy = by - 14 + Math.sin(ang) * 4;
+          ctx.fillStyle = '#ffe56b';
+          ctx.fillRect(sx - 2, sy - 2, 4, 4);
+        }
+      }
     }
     ctx.restore();
   }
@@ -1789,6 +1845,57 @@ function drawPlayer(rc: RenderContext): void {
     ctx.restore();
   }
 
+  // Dash afterimage trail
+  if (p.dashTimer > 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = '#6fe8ff';
+    rrect(ctx, p.x - p.face * 22, p.y + 4, p.w, p.h - 4, 8);
+    ctx.fill();
+    ctx.globalAlpha = 0.2;
+    rrect(ctx, p.x - p.face * 42, p.y + 6, p.w, p.h - 6, 8);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Job Ultimate Skill [3] VFX
+  if (rc.skill3Timer > 0) {
+    const prog = 1 - rc.skill3Timer / 0.55;
+    const center = p.x + p.w / 2;
+    const midY = p.y + p.h / 2;
+    ctx.save();
+    if (p.job === 'mage') {
+      ctx.globalAlpha = Math.max(0, 0.85 - prog * 0.6);
+      ctx.fillStyle = '#ff6a33';
+      ctx.beginPath();
+      ctx.arc(center + p.face * 70, midY - 24 + prog * 36, 38 + prog * 28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffe580';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    } else if (p.job === 'ranger') {
+      ctx.globalAlpha = Math.max(0, 0.9 - prog * 0.5);
+      ctx.strokeStyle = '#67f2ff';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 6; i++) {
+        const ax = center + p.face * (35 + i * 26);
+        const ay = p.y - 45 + prog * 70 + (i % 2) * 14;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(ax + p.face * 10, ay + 24);
+        ctx.stroke();
+      }
+    } else {
+      ctx.globalAlpha = Math.max(0, 0.88 - prog * 0.55);
+      ctx.strokeStyle = p.job === 'warrior' ? '#ff7b3b' : '#ffe270';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.ellipse(center + p.face * 34, p.y + p.h - 6, 40 + prog * 86, 18 + prog * 12, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // Sword slash arc & Maple Power Strike wave
   if (rc.skill1Timer > 0) {
     const progress = 1 - rc.skill1Timer / 0.36;
@@ -1828,6 +1935,106 @@ function drawPlayer(rc: RenderContext): void {
   ctx.restore();
 }
 
+function drawPetCompanion(
+  ctx: CanvasRenderingContext2D,
+  petId: string | null | undefined,
+  x: number,
+  y: number,
+  face: 1 | -1,
+  simTime: number
+): void {
+  if (!petId || !PET_DEFS[petId]) return;
+  const def = PET_DEFS[petId];
+  const bob = Math.sin(simTime * 5.2 + x * 0.03) * 3.5;
+  const px = x;
+  const py = y + bob;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.beginPath();
+  ctx.ellipse(px, y + 12, 10, 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.translate(px, py);
+  ctx.scale(face, 1);
+
+  if (petId === 'dragon_pet') {
+    // Golden Maple Baby Dragon with flapping mini wings
+    const wing = Math.sin(simTime * 12) * 5;
+    ctx.fillStyle = '#e07a24';
+    ctx.beginPath();
+    ctx.moveTo(-4, -2);
+    ctx.lineTo(-14, -12 + wing);
+    ctx.lineTo(-10, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = def.colorPrimary;
+    ctx.strokeStyle = '#361c08';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 10, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = def.colorAccent;
+    ctx.beginPath();
+    ctx.arc(5, -4, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#181020';
+    ctx.fillRect(6, -6, 2.2, 2.5);
+  } else if (petId === 'wolf_pet') {
+    ctx.fillStyle = def.colorPrimary;
+    ctx.strokeStyle = '#142a3d';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 3, 10, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(5, -3, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = def.colorAccent;
+    ctx.fillRect(2, -10, 3, 4);
+    ctx.fillStyle = '#142030';
+    ctx.fillRect(6, -5, 2, 2.4);
+  } else if (petId === 'shroom_pet') {
+    ctx.fillStyle = def.colorAccent;
+    ctx.strokeStyle = '#361f14';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 7, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = def.colorPrimary;
+    ctx.beginPath();
+    ctx.arc(0, 0, 10, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#1c120d';
+    ctx.fillRect(1, 2, 2, 2.5);
+    ctx.fillRect(5, 2, 2, 2.5);
+  } else {
+    // Slime pet
+    ctx.fillStyle = def.colorPrimary;
+    ctx.strokeStyle = '#14314a';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 3, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = def.colorAccent;
+    ctx.beginPath();
+    ctx.arc(-3, -1, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#102233';
+    ctx.fillRect(1, 1, 2, 2.5);
+    ctx.fillRect(5, 1, 2, 2.5);
+  }
+  ctx.restore();
+}
+
 function drawPlayerNameTag(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -1836,7 +2043,8 @@ function drawPlayerNameTag(
   name: string,
   isGmail: boolean,
   isLocal: boolean,
-  isGm = false
+  isGm = false,
+  activeTitleId: string | null = null
 ): void {
   ctx.save();
   const label = isGm ? `[GM] Lv.${lv} ${name}` : `Lv.${lv} ${name}`;
@@ -1866,6 +2074,20 @@ function drawPlayerNameTag(
   ctx.fillStyle = isGm ? '#ffe685' : isLocal ? '#fff6bd' : '#eaf4ff';
   ctx.textAlign = 'left';
   ctx.fillText(label, tagX + 16, tagY + 13.5);
+
+  // Equippable Title medal pill beneath name tag
+  if (activeTitleId && TITLE_DEFS[activeTitleId]) {
+    const tDef = TITLE_DEFS[activeTitleId];
+    ctx.font = 'bold 9.5px system-ui, sans-serif';
+    const titleStr = `« ${tDef.name} »`;
+    const mw = Math.max(54, ctx.measureText(titleStr).width + 12);
+    ctx.fillStyle = 'rgba(12, 18, 32, 0.86)';
+    rrect(ctx, cx - mw / 2, tagY + 21, mw, 15, 5);
+    ctx.fill();
+    ctx.fillStyle = tDef.color;
+    ctx.textAlign = 'center';
+    ctx.fillText(titleStr, cx, tagY + 31.5);
+  }
   ctx.restore();
 }
 
@@ -2001,8 +2223,22 @@ function drawRemotePlayers(rc: RenderContext): void {
       ctx.restore();
     }
 
+    if (rp.equippedPet) {
+      drawPetCompanion(ctx, rp.equippedPet, rp.x + w / 2 - rp.face * 28, rp.y + h - 18, rp.face, simTime);
+    }
+
     if (showHudHints) {
-      drawPlayerNameTag(ctx, rp.x + w / 2, rp.y + h, rp.lv, rp.name, rp.isGmail, false, rp.isGm);
+      drawPlayerNameTag(
+        ctx,
+        rp.x + w / 2,
+        rp.y + h,
+        rp.lv,
+        rp.name,
+        rp.isGmail,
+        false,
+        rp.isGm,
+        rp.activeTitle ?? null
+      );
       if (rp.chatText && rp.chatTimer > 0) {
         drawSpeechBubble(ctx, rp.x + w / 2, rp.y, rp.chatText);
       }
@@ -2030,6 +2266,9 @@ export function renderFrame(rc: RenderContext): void {
   drawDrops(ctx, rc.drops, rc.simTime);
   drawEnemies(ctx, rc.enemies, rc.simTime, rc.monsterSurfaces);
   drawRemotePlayers(rc);
+  if (player.equippedPet && rc.petPos) {
+    drawPetCompanion(ctx, player.equippedPet, rc.petPos.x, rc.petPos.y, player.face, rc.simTime);
+  }
   drawPlayer(rc);
   if (rc.showHudHints) {
     drawPlayerNameTag(
@@ -2040,7 +2279,8 @@ export function renderFrame(rc: RenderContext): void {
       rc.localPlayerName,
       rc.localIsGmail,
       true,
-      rc.localIsGm
+      rc.localIsGm,
+      player.activeTitle
     );
     if (rc.localChatText) {
       drawSpeechBubble(ctx, player.x + player.w / 2, player.y, rc.localChatText);

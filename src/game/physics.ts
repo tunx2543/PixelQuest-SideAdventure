@@ -15,7 +15,25 @@ export function needXp(lv: number): number {
   return 35 + lv * 22;
 }
 
-export function getAdventurerClass(lv: number): string {
+export function getAdventurerClass(lv: number, job: PlayerState['job'] = 'beginner'): string {
+  if (job === 'warrior') {
+    if (lv >= 16) return 'ราชันย์อัศวินดาบ';
+    if (lv >= 11) return 'อัศวินเพลิงมังกร';
+    if (lv >= 6) return 'ขุนพลดาบเมเปิล';
+    return 'นักรบดาบเหล็ก';
+  }
+  if (job === 'ranger') {
+    if (lv >= 16) return 'จักรพรรดิสายลม';
+    if (lv >= 11) return 'จอมธนูพายุเหมันต์';
+    if (lv >= 6) return 'พรานเงาเมเปิล';
+    return 'นักล่าสายลม';
+  }
+  if (job === 'mage') {
+    if (lv >= 16) return 'มหาปราชญ์ดารา';
+    if (lv >= 11) return 'จอมเวทอาร์คเมเปิล';
+    if (lv >= 6) return 'นักเวทอัคคี';
+    return 'จอมเวทเมเปิล';
+  }
   if (lv >= 16) return 'จอมราชันย์เงา';
   if (lv >= 11) return 'อัศวินมังกรน้ำแข็ง';
   if (lv >= 6) return 'นักรบเพลิง';
@@ -326,7 +344,17 @@ export function advanceEnemyAI(
 
   if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dtSec);
   if (e.spawnAnim > 0) e.spawnAnim = Math.max(0, e.spawnAnim - dtSec);
+  if (e.burnTimer && e.burnTimer > 0) e.burnTimer = Math.max(0, e.burnTimer - dtSec);
+  if (e.slowTimer && e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dtSec);
+  if (e.stunTimer && e.stunTimer > 0) {
+    e.stunTimer = Math.max(0, e.stunTimer - dtSec);
+    e.telegraphTimer = 0;
+    e.chargeTimer = 0;
+    return;
+  }
 
+  const speedMult = e.slowTimer && e.slowTimer > 0 ? 0.55 : 1;
+  const effDt = dtSec * speedMult;
   const distX = playerX - (e.x + e.w / 2);
   const distY = Math.abs(playerY - (e.y + e.h / 2));
 
@@ -334,14 +362,14 @@ export function advanceEnemyAI(
     const inAggro = Math.abs(distX) < 220 && distY < 130;
     if (e.chargeTimer > 0) {
       e.chargeTimer -= dtSec;
-      e.x += e.dir * e.baseSpeed * 2.2 * dtSec;
+      e.x += e.dir * e.baseSpeed * 2.2 * effDt;
     } else if (e.telegraphTimer > 0) {
       e.telegraphTimer -= dtSec;
       if (e.telegraphTimer <= 0) {
         e.chargeTimer = 0.55;
       }
     } else {
-      e.x += e.dir * e.baseSpeed * dtSec;
+      e.x += e.dir * e.baseSpeed * effDt;
       e.y = e.baseY + Math.sin(simTimeSec * 3.4 + e.phaseOffset) * 14;
       if (inAggro) {
         e.dir = distX >= 0 ? 1 : -1;
@@ -352,14 +380,14 @@ export function advanceEnemyAI(
     const sameTier = distY < 80 && Math.abs(distX) < (e.boss ? 300 : 230);
     if (e.chargeTimer > 0) {
       e.chargeTimer -= dtSec;
-      e.x += e.dir * e.baseSpeed * (e.boss ? 2.4 : 2.6) * dtSec;
+      e.x += e.dir * e.baseSpeed * (e.boss ? 2.4 : 2.6) * effDt;
     } else if (e.telegraphTimer > 0) {
       e.telegraphTimer -= dtSec;
       if (e.telegraphTimer <= 0) {
         e.chargeTimer = e.boss ? 0.65 : 0.55;
       }
     } else {
-      e.x += e.dir * e.baseSpeed * dtSec;
+      e.x += e.dir * e.baseSpeed * effDt;
       if (sameTier) {
         e.dir = distX >= 0 ? 1 : -1;
         e.telegraphTimer = e.boss ? 0.55 : 0.4;
@@ -369,7 +397,7 @@ export function advanceEnemyAI(
     e.y = e.surfaceY - e.h;
   } else {
     // hopper (slime / shroom)
-    e.x += e.dir * e.baseSpeed * dtSec;
+    e.x += e.dir * e.baseSpeed * effDt;
     e.hopTimer -= dtSec;
     if (e.hopTimer <= 0 && e.y + e.h >= e.surfaceY - 1) {
       e.vy = -210;
@@ -401,9 +429,13 @@ export function applyXpAndLevelUp(p: PlayerState): number {
     p.xp -= needXp(p.lv);
     p.lv += 1;
     p.maxHp += 14;
+    p.maxMp = (p.maxMp ?? 60) + 10;
     p.atk += 2;
     if (p.lv % 2 === 0) p.def += 1;
+    p.ap = (p.ap ?? 0) + 5;
+    p.sp = (p.sp ?? 0) + 1;
     p.hp = p.maxHp;
+    p.mp = p.maxMp;
     levelsGained += 1;
   }
   return levelsGained;

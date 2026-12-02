@@ -1,7 +1,10 @@
 import {
   applyWireUpdateToRemote,
   createRemotePlayerFromWire,
+  isValidJobId,
+  isValidMapId,
   sanitizeChatText,
+  sanitizeDisplayName,
   sanitizeWirePlayer,
 } from './multiplayer';
 import type {
@@ -9,9 +12,17 @@ import type {
   GmAnnouncement,
   GmRosterEntry,
   MapId,
+  PartyInfo,
+  PartyMemberSummary,
   RemotePlayer,
   RemotePlayerWire,
 } from './types';
+
+export interface PlayerNetMeta {
+  powerScore: number;
+  bossKills: number;
+  bestArenaWave: number;
+}
 
 export interface NetCallbacks {
   onStatusChange: (connected: boolean, selfId: string | null) => void;
@@ -20,6 +31,8 @@ export interface NetCallbacks {
   onGmAnnounce?: (announce: GmAnnouncement) => void;
   onGmRoster?: (players: GmRosterEntry[]) => void;
   onGmStatus?: (isGm: boolean) => void;
+  onPartyState?: (party: PartyInfo | null) => void;
+  onPartyInvite?: (invite: { code: string; fromName: string }) => void;
 }
 
 export class MultiplayerClient {
@@ -30,10 +43,12 @@ export class MultiplayerClient {
   private selfId: string | null = null;
   private lastJoinPayload: RemotePlayerWire | null = null;
   private lastAuthToken: string | null = null;
+  private lastMeta: PlayerNetMeta | undefined;
   private lastSentAt = 0;
 
   public connected = false;
   public serverVerifiedGm = false;
+  public party: PartyInfo | null = null;
   public readonly remotePlayers = new Map<string, RemotePlayer>();
   public mapCounts: Record<MapId, number> = {
     town: 0,
@@ -41,6 +56,7 @@ export class MultiplayerClient {
     ember: 0,
     frostpeak: 0,
     citadel: 0,
+    arena: 0,
   };
   public totalOnline = 0;
 
@@ -50,10 +66,11 @@ export class MultiplayerClient {
     return this.selfId;
   }
 
-  public connect(initialState: RemotePlayerWire, authToken: string | null = null): void {
+  public connect(initialState: RemotePlayerWire, authToken: string | null = null, meta?: PlayerNetMeta): void {
     this.closedByUser = false;
     this.lastJoinPayload = initialState;
     this.lastAuthToken = authToken;
+    if (meta) this.lastMeta = meta;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -73,6 +90,7 @@ export class MultiplayerClient {
             type: 'player:join',
             player: this.lastJoinPayload,
             authToken: this.lastAuthToken,
+            meta: this.lastMeta,
           });
         }
         this.callbacks.onStatusChange(true, this.selfId);
@@ -85,7 +103,9 @@ export class MultiplayerClient {
       socket.onclose = () => {
         this.connected = false;
         this.serverVerifiedGm = false;
+        this.party = null;
         this.ws = null;
+        this.callbacks.onPartyState?.(null);
         this.callbacks.onStatusChange(false, this.selfId);
         if (!this.closedByUser) {
           this.scheduleReconnect();
@@ -107,7 +127,7 @@ export class MultiplayerClient {
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = undefined;
       if (!this.closedByUser && this.lastJoinPayload) {
-        this.connect(this.lastJoinPayload, this.lastAuthToken);
+        this.connect(this.lastJoinPayload, this.lastAuthToken, this.lastMeta);
       }
     }, delay);
   }
@@ -125,6 +145,8 @@ export class MultiplayerClient {
     }
     this.connected = false;
     this.serverVerifiedGm = false;
+    this.party = null;
+    this.callbacks.onPartyState?.(null);
     this.callbacks.onStatusChange(false, null);
   }
 
@@ -134,24 +156,27 @@ export class MultiplayerClient {
     }
   }
 
-  public sendIdentityAndState(state: RemotePlayerWire, authToken?: string | null): void {
+  public sendIdentityAndState(state: RemotePlayerWire, authToken?: string | null, meta?: PlayerNetMeta): void {
     this.lastJoinPayload = state;
     if (authToken !== undefined) {
       this.lastAuthToken = authToken;
     }
+    if (meta) this.lastMeta = meta;
     this.sendRaw({
       type: 'player:join',
       player: state,
       authToken: this.lastAuthToken,
+      meta: this.lastMeta,
     });
   }
 
-  public sendState(state: RemotePlayerWire, force = false): void {
+  public sendState(state: RemotePlayerWire, force = false, meta?: PlayerNetMeta): void {
     this.lastJoinPayload = state;
+    if (meta) this.lastMeta = meta;
     const now = performance.now();
     if (!force && now - this.lastSentAt < 55) return;
     this.lastSentAt = now;
-    this.sendRaw({ type: 'player:state', player: state });
+    this.sendRaw({ type: 'player:state', player: state, meta: this.lastMeta });
   }
 
   public sendChat(rawText: string): boolean {
@@ -159,6 +184,33 @@ export class MultiplayerClient {
     if (!text) return false;
     this.sendRaw({ type: 'player:chat', text });
     return true;
+  }
+
+  public sendPartyChat(rawText: string): boolean {
+    const text = sanitizeChatText(rawText);
+    if (!text) return false;
+    this.sendRaw({ type: 'party:chat', text });
+    return true;
+  }
+
+  public createParty(): void {
+    this.sendRaw({ type: 'party:create' });
+  }
+
+  public joinParty(rawCode: string): boolean {
+    const code = rawCode.trim().toUpperCase();
+    if (!/^[A-Z0-9]{4,8}$/.test(code)) return false;
+    this.sendRaw({ type: 'party:join', code });
+    return true;
+  }
+
+  public leaveParty(): void {
+    this.sendRaw({ type: 'party:leave' });
+  }
+
+  public inviteToParty(targetId: string): void {
+    if (!targetId) return;
+    this.sendRaw({ type: 'party:invite', targetId });
   }
 
   public sendGmAnnounce(rawText: string): boolean {
@@ -229,6 +281,42 @@ export class MultiplayerClient {
       return;
     }
 
+    if (type === 'party:state') {
+      const rawParty = msg.party as Record<string, unknown> | null;
+      if (!rawParty || typeof rawParty !== 'object' || typeof rawParty.code !== 'string') {
+        this.party = null;
+        this.callbacks.onPartyState?.(null);
+        return;
+      }
+      const rawMembers = Array.isArray(rawParty.members) ? rawParty.members : [];
+      const members: PartyMemberSummary[] = rawMembers
+        .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+        .map((m) => ({
+          id: typeof m.id === 'string' ? m.id : '',
+          name: sanitizeDisplayName(m.name),
+          lv: typeof m.lv === 'number' ? Math.max(1, Math.round(m.lv)) : 1,
+          cls: sanitizeDisplayName(m.cls, 'นักผจญภัย'),
+          mapId: isValidMapId(m.mapId) ? m.mapId : 'town',
+          isGm: Boolean(m.isGm),
+        }));
+      this.party = {
+        code: rawParty.code,
+        leaderId: typeof rawParty.leaderId === 'string' ? rawParty.leaderId : '',
+        members,
+      };
+      this.callbacks.onPartyState?.(this.party);
+      return;
+    }
+
+    if (type === 'party:invite') {
+      const code = typeof msg.code === 'string' ? msg.code : '';
+      const fromName = sanitizeDisplayName(msg.fromName);
+      if (/^[A-Z0-9]{4,8}$/.test(code)) {
+        this.callbacks.onPartyInvite?.({ code, fromName });
+      }
+      return;
+    }
+
     if (type === 'gm:status') {
       this.serverVerifiedGm = Boolean(msg.isGm);
       this.callbacks.onGmStatus?.(this.serverVerifiedGm);
@@ -256,7 +344,7 @@ export class MultiplayerClient {
           name: typeof p.name === 'string' ? p.name : 'นักผจญภัย',
           isGmail: Boolean(p.isGmail),
           isGm: Boolean(p.isGm),
-          mapId: (typeof p.mapId === 'string' ? p.mapId : 'town') as MapId,
+          mapId: (isValidMapId(p.mapId) ? p.mapId : 'town') as MapId,
           lv: typeof p.lv === 'number' ? p.lv : 1,
           cls: typeof p.cls === 'string' ? p.cls : 'นักผจญภัยฝึกหัด',
         }));
@@ -268,18 +356,20 @@ export class MultiplayerClient {
       const senderId = typeof msg.senderId === 'string' ? msg.senderId : '';
       const text = sanitizeChatText(msg.text);
       if (!senderId || !text) return;
+      const channel = msg.channel === 'party' ? 'party' : 'map';
       const chat: ChatMessage = {
         id: typeof msg.id === 'string' ? msg.id : `${senderId}_${Date.now()}`,
         senderId,
         name: typeof msg.name === 'string' ? msg.name : 'นักผจญภัย',
         isGmail: Boolean(msg.isGmail),
         isGm: Boolean(msg.isGm),
-        mapId: (typeof msg.mapId === 'string' ? msg.mapId : 'town') as MapId,
+        mapId: (isValidMapId(msg.mapId) ? msg.mapId : 'town') as MapId,
         text,
         timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Date.now(),
+        channel,
       };
       const rp = this.remotePlayers.get(senderId);
-      if (rp) {
+      if (rp && channel === 'map') {
         rp.chatText = text;
         rp.chatTimer = 4.8;
       }
@@ -296,6 +386,7 @@ export class MultiplayerClient {
         ember: typeof c.ember === 'number' ? c.ember : 0,
         frostpeak: typeof c.frostpeak === 'number' ? c.frostpeak : 0,
         citadel: typeof c.citadel === 'number' ? c.citadel : 0,
+        arena: typeof c.arena === 'number' ? c.arena : 0,
       };
     }
     this.totalOnline =
@@ -305,3 +396,6 @@ export class MultiplayerClient {
     this.callbacks.onMapCounts(this.mapCounts, this.totalOnline);
   }
 }
+
+void isValidJobId;
+

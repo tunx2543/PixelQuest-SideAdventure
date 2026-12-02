@@ -92,6 +92,28 @@ class SoundEngine {
       this.tone(n, n * 1.02, 0.16, 'triangle', 0.08, idx * 0.08);
     });
   }
+
+  public dash(): void {
+    this.tone(480, 180, 0.11, 'sine', 0.07);
+    this.tone(620, 260, 0.09, 'triangle', 0.05, 0.02);
+  }
+
+  public ultimate(): void {
+    this.tone(180, 720, 0.22, 'sawtooth', 0.08);
+    this.tone(440, 880, 0.26, 'triangle', 0.08, 0.06);
+    this.tone(660, 1180, 0.24, 'sine', 0.07, 0.12);
+  }
+
+  public craft(): void {
+    this.tone(420, 420, 0.07, 'square', 0.06);
+    this.tone(540, 540, 0.07, 'square', 0.06, 0.11);
+    this.tone(760, 1040, 0.16, 'triangle', 0.08, 0.22);
+  }
+
+  public petFeed(): void {
+    this.tone(580, 820, 0.1, 'sine', 0.06);
+    this.tone(820, 1140, 0.12, 'triangle', 0.06, 0.07);
+  }
 }
 
 export const sound = new SoundEngine();

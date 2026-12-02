@@ -194,13 +194,27 @@
       font-weight: 800;
     }
 
+    .title-chip {
+      display: none;
+      background: rgba(54, 32, 82, 0.92);
+      border: 1px solid rgba(212, 146, 255, 0.72);
+      color: #f3dcff;
+      border-radius: 6px;
+      padding: 1px 6px;
+      font-size: 9.5px;
+      font-weight: 800;
+      max-width: 115px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     .gauges-card {
       flex: 0 1 236px;
-      min-width: 190px;
+      min-width: 192px;
       flex-direction: column;
       align-items: stretch;
       justify-content: center;
-      gap: 4px;
+      gap: 3px;
     }
 
     .gauge-row {
@@ -219,7 +233,7 @@
     }
 
     .bar {
-      height: 8px;
+      height: 7px;
       background: rgba(6, 11, 20, 0.9);
       border: 1px solid rgba(114, 152, 201, 0.45);
       border-radius: 99px;
@@ -233,15 +247,108 @@
       transition: width 0.14s ease-out;
     }
 
+    #mpbar {
+      background: linear-gradient(90deg, #3b6ff5, #7bc2ff);
+    }
+
     #expbar {
-      background: linear-gradient(90deg, #329df0, #96e6ff);
+      background: linear-gradient(90deg, #2fb890, #88f5d2);
     }
 
     .gauge-val {
-      font-size: 10.5px;
+      font-size: 10px;
       color: #edf5ff;
-      min-width: 54px;
+      min-width: 52px;
       text-align: right;
+    }
+
+    /* === CENTER FLOATING HUD CHIPS (ARENA / BOSS / COMBO / PARTY INVITE) === */
+    .hud-center-stack {
+      align-self: center;
+      margin-top: 8px;
+      margin-bottom: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+      max-width: min(92vw, 440px);
+    }
+
+    .arena-chip {
+      display: none;
+      background: rgba(34, 18, 56, 0.90);
+      border: 1.5px solid #ffd45e;
+      color: #ffe89e;
+      border-radius: 12px;
+      padding: 4px 14px;
+      font-size: 12px;
+      font-weight: 900;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+
+    .boss-hud-bar {
+      display: none;
+      width: min(86vw, 380px);
+      background: rgba(16, 12, 24, 0.9);
+      border: 1.5px solid #ff6b86;
+      border-radius: 12px;
+      padding: 6px 10px;
+      flex-direction: column;
+      gap: 4px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52);
+    }
+
+    .boss-hud-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11.5px;
+      font-weight: 900;
+      color: #ffd1da;
+    }
+
+    .boss-bar-track {
+      height: 9px;
+      border-radius: 99px;
+      background: rgba(40, 10, 18, 0.9);
+      border: 1px solid rgba(255, 130, 150, 0.5);
+      overflow: hidden;
+    }
+
+    .boss-bar-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #b81d46, #ff5d78);
+      transition: width 0.12s ease-out;
+    }
+
+    .combo-chip {
+      display: none;
+      background: linear-gradient(90deg, #d96b27, #f59e0b);
+      border: 1.5px solid #fff0ad;
+      color: #fffef5;
+      border-radius: 14px;
+      padding: 2px 12px;
+      font-size: 12px;
+      font-weight: 900;
+      letter-spacing: 0.4px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+
+    .party-invite-banner {
+      display: none;
+      pointer-events: auto;
+      background: rgba(15, 29, 51, 0.95);
+      border: 1.5px solid #7de8ff;
+      border-radius: 12px;
+      padding: 7px 12px;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      font-weight: 800;
+      color: #e6f6ff;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
     }
 
     .stats-meso-card {
@@ -617,7 +724,7 @@
     .qslot-cd {
       position: absolute;
       inset: 0;
-      background: rgba(10, 18, 32, 0.92);
+      background: rgba(8, 14, 26, 0.97);
       display: none;
       align-items: center;
       justify-content: center;
@@ -1541,6 +1648,99 @@
       color: #ffe17d;
     }
 
+    /* === PROGRESSION / FORGE / PET / TITLE / PARTY / LEADERBOARD CARDS === */
+    .sub-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .rp-card {
+      background: #101b2e;
+      border: 1.5px solid #486182;
+      border-radius: 10px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .rp-card.active {
+      border-color: #ffd659;
+      background: #182b48;
+    }
+
+    .rp-card-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .ap-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #101b2e;
+      border: 1px solid #3c5475;
+      border-radius: 9px;
+      padding: 7px 10px;
+    }
+
+    .forge-list, .rank-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-height: 290px;
+      overflow-y: auto;
+    }
+
+    .rank-row {
+      display: grid;
+      grid-template-columns: 32px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      background: #101b2e;
+      border: 1.5px solid #41597a;
+      border-radius: 9px;
+      padding: 7px 10px;
+      font-size: 12px;
+    }
+
+    .rank-row.top1 { border-color: #ffd659; background: #26203a; }
+    .rank-row.top2 { border-color: #b8dcff; }
+    .rank-row.top3 { border-color: #e69d67; }
+
+    .mat-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: #182942;
+      border: 1px solid #466185;
+      color: #dbeafe;
+    }
+
+    .mat-chip.ok { border-color: #46c978; color: #9effbf; }
+    .mat-chip.miss { border-color: #ff6b86; color: #ffb3c0; }
+
+    .pet-swatch {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: 2px solid #ffe285;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+
     /* === MEDIUM / TABLET & SMALL DESKTOP === */
     @media (max-width: 1100px) and (min-height: 541px) {
       #mapleHudTop {
@@ -1613,29 +1813,42 @@
         padding: 2px 8px;
       }
       #mapleDock {
+        width: 100%;
+        max-width: 100%;
+        box-sizing: border-box;
         justify-content: space-between;
-        padding: 3px 5px;
-        gap: 3px;
+        padding: 3px 4px;
+        gap: 2px;
       }
       .dock-btn {
-        flex: 1;
-        min-width: 38px;
-        height: 38px;
-        padding: 2px 3px;
+        flex: 1 1 0;
+        min-width: 0;
+        height: 36px;
+        padding: 2px 1px;
       }
       .dock-btn svg {
-        width: 17px;
-        height: 17px;
+        width: 16px;
+        height: 16px;
       }
       .dock-btn span {
-        font-size: 8.5px;
+        font-size: 7.5px;
+        letter-spacing: -0.2px;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
-      .dock-hotkey {
+      .dock-hotkey, .dock-divider {
         display: none;
       }
       .icon-btn {
-        width: 28px;
+        flex: 0 0 25px;
+        width: 25px;
         height: 32px;
+      }
+      .icon-btn svg {
+        width: 14px;
+        height: 14px;
       }
 
       /* 2-row bottom control deck so nothing overflows horizontally */
@@ -1655,15 +1868,15 @@
       }
       .quickbar {
         width: 100%;
-        justify-content: space-between;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
         padding: 4px 6px;
         gap: 4px;
       }
       .qslot {
-        flex: 1;
         justify-content: center;
         padding: 4px 5px;
-        min-height: 32px;
+        min-height: 30px;
         font-size: 10px;
         gap: 4px;
       }
@@ -1695,7 +1908,7 @@
       .bag-grid {
         grid-template-columns: repeat(4, 1fr);
       }
-      .equip-layout, .world-grid, .online-split {
+      .equip-layout, .world-grid, .online-split, .sub-grid-2 {
         grid-template-columns: 1fr;
       }
       .online-list-box {
@@ -1817,20 +2030,20 @@
         height: 42px;
       }
       .quickbar {
-        padding: 3px 6px;
-        gap: 4px;
+        padding: 3px 5px;
+        gap: 3px;
         border-radius: 12px;
       }
       .qslot {
         min-height: 29px;
-        padding: 3px 7px;
-        font-size: 10px;
-        gap: 4px;
+        padding: 3px 6px;
+        font-size: 9.5px;
+        gap: 3px;
         border-radius: 8px;
       }
       .qslot svg {
-        width: 15px;
-        height: 15px;
+        width: 14px;
+        height: 14px;
       }
       .qslot-key {
         display: none;
@@ -1858,6 +2071,7 @@
                 <div class="char-name" id="classline">นักผจญภัยฝึกหัด</div>
                 <div class="char-sub">
                   <span id="zoneShort">Maple Village</span>
+                  <span id="titleChip" class="title-chip"></span>
                   <span id="feverChip" class="buff-chip">FEVER 2X</span>
                 </div>
               </div>
@@ -1870,7 +2084,12 @@
                 <span class="gauge-val" id="hp">115/115</span>
               </div>
               <div class="gauge-row">
-                <span class="gauge-label" style="color:#8cdbff">EXP</span>
+                <span class="gauge-label" style="color:#85b7ff">MP</span>
+                <div class="bar"><div class="fill" id="mpbar"></div></div>
+                <span class="gauge-val" id="mp">60/60</span>
+              </div>
+              <div class="gauge-row">
+                <span class="gauge-label" style="color:#8ef5cf">EXP</span>
                 <div class="bar"><div class="fill" id="expbar"></div></div>
                 <span class="gauge-val" id="xp">0/57</span>
               </div>
@@ -1928,13 +2147,14 @@
             <span>กระเป๋า</span>
           </button>
 
-          <button id="dockEquipBtn" class="dock-btn" type="button" title="อุปกรณ์ & สถานะ [C]">
+          <button id="dockEquipBtn" class="dock-btn" type="button" title="อุปกรณ์ คลาส &amp; สัตว์เลี้ยง [C]">
             <span class="dock-hotkey">C</span>
+            <span id="equipBadge" class="dock-badge">0</span>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 3l7 3v5c0 4.8-3 8.5-7 10-4-1.5-7-5.2-7-10V6z" fill="#5994d9" stroke="#182b47" stroke-width="1.7"/>
               <path d="M12 7l2 4h3l-2.5 2 1 3.5-3.5-2-3.5 2 1-3.5L7 11h3z" fill="#ffe278"/>
             </svg>
-            <span>สวมใส่</span>
+            <span>ตัวละคร</span>
           </button>
 
           <button id="dockQuestBtn" class="dock-btn" type="button" title="ภารกิจ [Q]">
@@ -2014,6 +2234,24 @@
         </nav>
       </header>
 
+      <!-- Floating Arena Wave / Boss HP / Combo / Party Invite Bar -->
+      <div class="hud-center-stack">
+        <div id="arenaHudChip" class="arena-chip">Arena Wave 1/5</div>
+        <div id="bossHudBar" class="boss-hud-bar">
+          <div class="boss-hud-head">
+            <span id="bossHudName">BOSS</span>
+            <span id="bossHudHp">0/0</span>
+          </div>
+          <div class="boss-bar-track"><div id="bossHudFill" class="boss-bar-fill"></div></div>
+        </div>
+        <div id="comboChip" class="combo-chip">0 HIT COMBO!</div>
+        <div id="partyInviteBanner" class="party-invite-banner">
+          <span id="partyInviteText">คำเชิญเข้าปาร์ตี้</span>
+          <button id="acceptInviteBtn" class="upgrade primary" style="padding:3px 9px;font-size:11px" type="button">เข้าร่วม</button>
+          <button id="declineInviteBtn" class="upgrade" style="padding:3px 8px;font-size:11px" type="button">ปฏิเสธ</button>
+        </div>
+      </div>
+
       <!-- Bottom In-Game Movement, Quick Skills, and Combat Controls -->
       <div id="hudBottom">
         <div id="ctrlPadLeft" class="ctrl-pod" aria-label="ปุ่มควบคุมทิศทาง">
@@ -2048,6 +2286,20 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 4.8 4.8-1.4-2.2 4.4 3.7 2-5 1.4-1.5 4.8-2-3.5-2 3.5-1.5-4.8-5-1.4 3.7-2-2.2-4.4 4.8 1.4z" fill="#ffe270" stroke="#a64812" stroke-width="1.2"/></svg>
               <span>พรเมเปิล</span>
               <div id="skill2Cd" class="qslot-cd"></div>
+            </button>
+
+            <button id="skill3Btn" class="qslot" type="button" title="ท่าไม้ตายประจำคลาส [3]">
+              <span class="qslot-key">3</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6.5L22 9l-5 4.5 1.5 7L12 17l-6.5 3.5L7 13.5 2 9l7-.5z" fill="#b978ff" stroke="#f5e6ff" stroke-width="1.2"/></svg>
+              <span id="skill3Label">ไม้ตาย</span>
+              <div id="skill3Cd" class="qslot-cd"></div>
+            </button>
+
+            <button id="dashBtn" class="qslot" type="button" title="พุ่งตัวหลบ [Shift]">
+              <span class="qslot-key">Shift</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="#85e8ff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h11M12 7l5 5-5 5"/></svg>
+              <span>พุ่ง</span>
+              <div id="dashCd" class="qslot-cd"></div>
             </button>
 
             <button id="potion" class="qslot" type="button" title="ใช้ยาฟื้นฟู [H]">
@@ -2124,7 +2376,7 @@
 
       <button id="startAdventureBtn" class="start-cta" type="button" data-start="true">เริ่มผจญภัย</button>
     </div>
-    <div class="title-hint">A/D เดิน · Space กระโดด · J โจมตี · 1/2 สกิล · แชท/ออนไลน์ [T] · กิจกรรม [V] · กระเป๋า [I]</div>
+    <div class="title-hint">A/D เดิน · Space กระโดด · Shift พุ่ง · J โจมตี · 1/2/3 สกิล · แชท/ปาร์ตี้ [T] · ตัวละคร [C] · หลอมสร้าง [I]</div>
   </div>
 
   <!-- Event & Daily Check-in Modal -->
@@ -2133,7 +2385,7 @@
       <div class="win-header">
         <div class="win-title">
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.6 5.4 6 .9-4.3 4.2 1 6L12 15.7 6.7 18.5l1-6L3.4 8.3l6-.9z" fill="#ffd24d" stroke="#853d0c" stroke-width="1.5"/></svg>
-          <span>Maple Event — กิจกรรม &amp; เช็คชื่อ</span>
+          <span>Maple Event — กิจกรรม ความสำเร็จ &amp; ฉายา</span>
         </div>
         <button class="win-close" data-close-win="event" type="button" aria-label="ปิด">✕</button>
       </div>
@@ -2142,6 +2394,7 @@
           <div class="tabs-left">
             <button id="evTabDaily" class="tab-btn active" type="button">เช็คชื่อ 7 วัน</button>
             <button id="evTabMissions" class="tab-btn" type="button">ภารกิจกิจกรรม</button>
+            <button id="evTabAchievements" class="tab-btn" type="button">ความสำเร็จ &amp; ฉายา</button>
           </div>
         </div>
         <div class="fever-banner">
@@ -2156,13 +2409,13 @@
     </div>
   </div>
 
-  <!-- Inventory Bag Modal -->
+  <!-- Inventory Bag & Forge Modal -->
   <div id="bagModal" class="overlay" role="dialog" aria-modal="true" aria-label="กระเป๋าไอเทม">
     <div class="modal-box maple-win">
       <div class="win-header">
         <div class="win-title">
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="13" rx="4" fill="#c77a3c" stroke="#ffe082" stroke-width="1.5"/><path d="M8 7a4 4 0 0 1 8 0" fill="none" stroke="#ffe082" stroke-width="1.8"/></svg>
-          <span>กระเป๋าไอเทม (Inventory)</span>
+          <span>กระเป๋าไอเทม &amp; หลอมสร้าง (Inventory / Forge)</span>
         </div>
         <button class="win-close" data-close-win="bag" type="button" aria-label="ปิด">✕</button>
       </div>
@@ -2172,26 +2425,38 @@
             <button class="tab-btn active" data-bag-tab="equip" type="button">สวมใส่ (Equip)</button>
             <button class="tab-btn" data-bag-tab="use" type="button">ของใช้ (Use)</button>
             <button class="tab-btn" data-bag-tab="etc" type="button">วัตถุดิบ (Etc)</button>
+            <button class="tab-btn" data-bag-tab="forge" type="button">หลอมสร้าง (Forge)</button>
           </div>
           <span style="font-size:12px;font-weight:900;color:#ffe270">Meso: <b id="bagMeso">0</b></span>
         </div>
         <div id="bagGrid" class="bag-grid"></div>
         <div id="bagInspector" class="bag-inspector"></div>
+        <div id="bagForgeView" class="forge-list" style="display:none"></div>
       </div>
     </div>
   </div>
 
-  <!-- Character Equipment & Stat Sheet Modal -->
+  <!-- Character Equipment, AP, Class/Skills & Pet Modal -->
   <div id="equipModal" class="overlay" role="dialog" aria-modal="true" aria-label="อุปกรณ์และสถานะตัวละคร">
     <div class="modal-box maple-win">
       <div class="win-header">
         <div class="win-title">
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.8-3 8.5-7 10-4-1.5-7-5.2-7-10V6z" fill="#5994d9" stroke="#ffe082" stroke-width="1.5"/></svg>
-          <span>อุปกรณ์สวมใส่ &amp; สถานะ (Equip)</span>
+          <span>ตัวละคร · อุปกรณ์ · สกิล · สัตว์เลี้ยง</span>
         </div>
         <button class="win-close" data-close-win="equip" type="button" aria-label="ปิด">✕</button>
       </div>
-      <div class="win-body" id="equipBody"></div>
+      <div class="win-body">
+        <div class="tab-bar">
+          <div class="tabs-left">
+            <button class="tab-btn active" data-equip-tab="gear" type="button">อุปกรณ์ &amp; ตีบวก</button>
+            <button class="tab-btn" data-equip-tab="ap" type="button">ค่าพลัง (AP)</button>
+            <button class="tab-btn" data-equip-tab="class" type="button">คลาส &amp; สกิล (SP)</button>
+            <button class="tab-btn" data-equip-tab="pet" type="button">สัตว์เลี้ยง (Pet)</button>
+          </div>
+        </div>
+        <div id="equipBody"></div>
+      </div>
     </div>
   </div>
 
@@ -2241,25 +2506,35 @@
     </div>
   </div>
 
-  <!-- Online Players, Gmail Account & Map Chat Modal -->
+  <!-- Online Players, Gmail Account, Party & Leaderboard Modal -->
   <div id="onlineModal" class="overlay" role="dialog" aria-modal="true" aria-label="ผู้เล่นออนไลน์และแชท">
     <div class="modal-box maple-win">
       <div class="win-header">
         <div class="win-title">
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7A2.5 2.5 0 0 1 17.5 16H10l-4.5 3.5V16H6.5A2.5 2.5 0 0 1 4 13.5z" fill="#4fa8e8" stroke="#ffe082" stroke-width="1.5"/></svg>
-          <span>ออนไลน์ &amp; แชทในแมพ</span>
+          <span>ออนไลน์ · แชท · ปาร์ตี้ · อันดับ</span>
         </div>
         <button class="win-close" data-close-win="online" type="button" aria-label="ปิด">✕</button>
       </div>
       <div class="win-body">
         <div id="onlineAccountBar" class="auth-panel" style="padding:8px 12px"></div>
-        <div class="online-split">
+        <div class="tab-bar">
+          <div class="tabs-left">
+            <button class="tab-btn active" data-online-tab="chat" type="button">ผู้เล่น &amp; แชท</button>
+            <button class="tab-btn" data-online-tab="party" type="button">ปาร์ตี้ (Party)</button>
+            <button class="tab-btn" data-online-tab="leaderboard" type="button">อันดับพลัง (Rank)</button>
+          </div>
+        </div>
+        <div id="onlineChatView" class="online-split">
           <div>
             <div style="font-size:12px;font-weight:900;color:#ffe38a;margin-bottom:5px" id="onlineMapListTitle">ผู้เล่นในแมพนี้</div>
             <div id="onlinePlayerList" class="online-list-box"></div>
           </div>
           <div>
-            <div style="font-size:12px;font-weight:900;color:#ffe38a;margin-bottom:5px">แชทกับเพื่อนในแมพ (ขึ้นบนหัวตัวละคร)</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px">
+              <span style="font-size:12px;font-weight:900;color:#ffe38a">แชทสด (ขึ้นบนหัวตัวละคร)</span>
+              <button id="chatChannelToggle" class="map-pill-btn" type="button">ช่อง: แมพ</button>
+            </div>
             <div class="chat-box">
               <div id="chatMessages" class="chat-messages"></div>
               <form id="chatForm" class="chat-form">
@@ -2270,6 +2545,8 @@
             </div>
           </div>
         </div>
+        <div id="onlinePartyView" style="display:none"></div>
+        <div id="onlineLeaderboardView" style="display:none"></div>
       </div>
     </div>
   </div>

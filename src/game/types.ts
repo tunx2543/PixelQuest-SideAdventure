@@ -1,4 +1,5 @@
-export type MapId = 'town' | 'greenfield' | 'ember' | 'frostpeak' | 'citadel';
+export type MapId = 'town' | 'greenfield' | 'ember' | 'frostpeak' | 'citadel' | 'arena';
+export type WorldMapId = 'town' | 'greenfield' | 'ember' | 'frostpeak' | 'citadel';
 
 export type EnemyKind = 'slime' | 'shroom' | 'bat' | 'wolf' | 'wraith';
 export type EnemyBehavior = 'hopper' | 'flyer' | 'charger' | 'boss';
@@ -7,6 +8,84 @@ export type MonsterTier = 'normal' | 'elite' | 'rare' | 'miniboss' | 'worldboss'
 export type ItemCategory = 'equip' | 'use' | 'etc';
 export type EquipSlot = 'weapon' | 'armor' | 'badge' | 'ring';
 export type ItemRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export type JobId = 'beginner' | 'warrior' | 'ranger' | 'mage';
+export type StatKey = 'str' | 'dex' | 'vit' | 'luk';
+export type SkillKey = 'slash' | 'blessing' | 'ultimate' | 'mastery';
+
+export interface StatAllocation {
+  str: number;
+  dex: number;
+  vit: number;
+  luk: number;
+}
+
+export interface SkillLevels {
+  slash: number;
+  blessing: number;
+  ultimate: number;
+  mastery: number;
+}
+
+export interface PetInstance {
+  id: string;
+  lv: number;
+  xp: number;
+}
+
+export interface PetDef {
+  id: string;
+  name: string;
+  rarity: ItemRarity;
+  desc: string;
+  atkBonus: number;
+  hpBonus: number;
+  critBonus: number;
+  mesoBonusPct: number;
+  baseLootRadius: number;
+  costCoin: number;
+  colorPrimary: string;
+  colorAccent: string;
+}
+
+export interface CraftRecipe {
+  id: string;
+  resultItemId: string;
+  resultQty: number;
+  coinCost: number;
+  reqLv: number;
+  materials: { itemId: string; qty: number }[];
+  desc: string;
+}
+
+export interface ShopItemDef {
+  itemId: string;
+  price: number;
+  qty: number;
+  reqLv?: number;
+}
+
+export interface AchievementDef {
+  id: string;
+  title: string;
+  desc: string;
+  metric: 'kills' | 'bossKills' | 'lv' | 'maxStar' | 'crafts' | 'petsOwned' | 'bestArenaWave' | 'coin';
+  required: number;
+  rewardCoin: number;
+  rewardXp: number;
+  rewardTitleId?: string;
+}
+
+export interface TitleDef {
+  id: string;
+  name: string;
+  color: string;
+  atkBonus: number;
+  defBonus: number;
+  hpBonus: number;
+  critBonus: number;
+  desc: string;
+}
 
 export interface ItemDef {
   id: string;
@@ -17,10 +96,13 @@ export interface ItemDef {
   atkBonus?: number;
   defBonus?: number;
   hpBonus?: number;
+  mpBonus?: number;
   critBonus?: number;
   healHp?: number;
+  healMp?: number;
   buffAtk?: number;
   buffDuration?: number;
+  petXp?: number;
   warpMap?: MapId;
   sellPrice: number;
   desc: string;
@@ -82,10 +164,10 @@ export interface Portal {
 }
 
 export interface NpcDef {
-  id: 'elder' | 'lily' | 'kai';
+  id: 'elder' | 'lily' | 'kai' | 'bronz';
   name: string;
   title: string;
-  role: 'quest' | 'shop' | 'warp';
+  role: 'quest' | 'shop' | 'warp' | 'forge';
   x: number;
   y: number;
   face: 1 | -1;
@@ -184,6 +266,10 @@ export interface Enemy {
   chargeTimer: number;
   spawnAnim: number;
   phaseOffset: number;
+  burnTimer?: number;
+  burnDps?: number;
+  slowTimer?: number;
+  stunTimer?: number;
 }
 
 export interface Drop {
@@ -244,11 +330,18 @@ export interface PlayerState {
   vy: number;
   hp: number;
   maxHp: number;
+  mp: number;
+  maxMp: number;
   lv: number;
   xp: number;
   coin: number;
   atk: number;
   def: number;
+  job: JobId;
+  ap: number;
+  sp: number;
+  stats: StatAllocation;
+  skillLevels: SkillLevels;
   face: 1 | -1;
   onGround: boolean;
   onLadder: boolean;
@@ -258,6 +351,8 @@ export interface PlayerState {
   kills: number;
   bossKills: number;
   etcCollected: number;
+  craftsDone: number;
+  bestArenaWave: number;
   questIndex: number;
   questProgress: number;
   dropThroughTimer: number;
@@ -269,6 +364,11 @@ export interface PlayerState {
   inventory: InventoryEntry[];
   equipped: Record<EquipSlot, string | null>;
   starLevels: Record<string, number>;
+  equippedPet: string | null;
+  pets: PetInstance[];
+  activeTitle: string | null;
+  unlockedTitles: string[];
+  claimedAchievements: string[];
   dailyUnlockedDay: number;
   dailyClaimedDays: number[];
   eventClaimedIds: string[];
@@ -278,6 +378,11 @@ export interface PlayerState {
   blessingTimer: number;
   skill1Cooldown: number;
   skill2Cooldown: number;
+  skill3Cooldown: number;
+  dashCooldown: number;
+  dashTimer: number;
+  comboCount: number;
+  comboTimer: number;
   unseenBagCount: number;
 }
 
@@ -308,6 +413,9 @@ export interface RemotePlayer {
   face: 1 | -1;
   lv: number;
   cls: string;
+  job?: JobId;
+  activeTitle?: string | null;
+  equippedPet?: string | null;
   onGround: boolean;
   onLadder: boolean;
   walkDist: number;
@@ -334,6 +442,9 @@ export interface RemotePlayerWire {
   face: 1 | -1;
   lv: number;
   cls: string;
+  job?: JobId;
+  activeTitle?: string | null;
+  equippedPet?: string | null;
   onGround: boolean;
   onLadder: boolean;
   walkDist: number;
@@ -352,6 +463,7 @@ export interface ChatMessage {
   mapId: MapId;
   text: string;
   timestamp: number;
+  channel?: 'map' | 'party';
 }
 
 export interface GmAnnouncement {
@@ -372,3 +484,30 @@ export interface GmRosterEntry {
   cls: string;
 }
 
+export interface PartyMemberSummary {
+  id: string;
+  name: string;
+  lv: number;
+  cls: string;
+  mapId: MapId;
+  isGm: boolean;
+}
+
+export interface PartyInfo {
+  code: string;
+  leaderId: string;
+  members: PartyMemberSummary[];
+}
+
+export interface LeaderboardEntry {
+  uid: string;
+  displayName: string;
+  job: JobId;
+  lv: number;
+  powerScore: number;
+  bossKills: number;
+  bestArenaWave: number;
+  activeTitle: string | null;
+  isGm?: boolean;
+  online?: boolean;
+}

@@ -1,6 +1,20 @@
-import type { EquipSlot, InventoryEntry, MapId, PlayerState, RemotePlayer, RemotePlayerWire } from './types';
+import type {
+  EquipSlot,
+  InventoryEntry,
+  JobId,
+  MapId,
+  PetInstance,
+  PlayerState,
+  RemotePlayer,
+  RemotePlayerWire,
+  SkillLevels,
+  StatAllocation,
+  WorldMapId,
+} from './types';
 
-export const VALID_MAP_IDS: readonly MapId[] = ['town', 'greenfield', 'ember', 'frostpeak', 'citadel'];
+export const VALID_MAP_IDS: readonly MapId[] = ['town', 'greenfield', 'ember', 'frostpeak', 'citadel', 'arena'];
+export const SAVABLE_MAP_IDS: readonly WorldMapId[] = ['town', 'greenfield', 'ember', 'frostpeak', 'citadel'];
+export const VALID_JOB_IDS: readonly JobId[] = ['beginner', 'warrior', 'ranger', 'mage'];
 
 // Exclusive GM/Dev identity (only verified ffsmilepay53@gmail.com)
 export const GM_DEV_EMAIL = 'ffsmilepay53@gmail.com';
@@ -16,10 +30,22 @@ export const MAX_INVENTORY_ENTRIES = 40;
 export const MAX_DAILY_CLAIMED = 7;
 export const MAX_EVENT_CLAIMED = 10;
 export const MAX_STAR_ENTRIES = 40;
+export const MAX_STAR_FORCE_SAVE = 12;
+export const MAX_PETS_OWNED = 10;
+export const MAX_TITLES_UNLOCKED = 20;
+export const MAX_ACHIEVEMENTS_CLAIMED = 30;
 export const MAX_CHAT_LEN = 120;
 
 export function isValidMapId(value: unknown): value is MapId {
   return typeof value === 'string' && (VALID_MAP_IDS as readonly string[]).includes(value);
+}
+
+export function isSavableMapId(value: unknown): value is WorldMapId {
+  return typeof value === 'string' && (SAVABLE_MAP_IDS as readonly string[]).includes(value);
+}
+
+export function isValidJobId(value: unknown): value is JobId {
+  return typeof value === 'string' && (VALID_JOB_IDS as readonly string[]).includes(value);
 }
 
 export function sanitizeDisplayName(raw: unknown, fallback = 'นักผจญภัย'): string {
@@ -40,6 +66,15 @@ export function clampNumber(val: unknown, min: number, max: number, fallback: nu
   return Math.max(min, Math.min(max, val));
 }
 
+function sanitizeOptionalId(raw: unknown, fallback: string | null): string | null {
+  if (raw === null) return null;
+  if (typeof raw === 'string') {
+    const cleaned = raw.replace(/[\r\n\t\x00-\x1f\x7f]/g, '').trim();
+    return cleaned.length > 0 ? cleaned.slice(0, 40) : null;
+  }
+  return fallback;
+}
+
 export function sanitizeWirePlayer(
   raw: unknown,
   fallbackId: string,
@@ -53,6 +88,9 @@ export function sanitizeWirePlayer(
     typeof d.uid === 'string' && /^[a-zA-Z0-9_\-]{1,128}$/.test(d.uid)
       ? d.uid
       : prev?.uid ?? null;
+  const job: JobId = isValidJobId(d.job) ? d.job : prev?.job ?? 'beginner';
+  const activeTitle = sanitizeOptionalId(d.activeTitle, prev?.activeTitle ?? null);
+  const equippedPet = sanitizeOptionalId(d.equippedPet, prev?.equippedPet ?? null);
 
   return {
     id: typeof d.id === 'string' && /^[a-zA-Z0-9_\-]{1,128}$/.test(d.id) ? d.id : fallbackId,
@@ -68,6 +106,9 @@ export function sanitizeWirePlayer(
     face: d.face === -1 ? -1 : 1,
     lv: Math.round(clampNumber(d.lv, 1, 999, prev?.lv ?? 1)),
     cls: sanitizeDisplayName(d.cls, prev?.cls ?? 'นักผจญภัยฝึกหัด'),
+    job,
+    activeTitle,
+    equippedPet,
     onGround: typeof d.onGround === 'boolean' ? d.onGround : true,
     onLadder: typeof d.onLadder === 'boolean' ? d.onLadder : false,
     walkDist: clampNumber(d.walkDist, 0, 1e9, prev?.walkDist ?? 0),
@@ -95,6 +136,9 @@ export function createRemotePlayerFromWire(w: RemotePlayerWire, nowMs = Date.now
     face: w.face,
     lv: w.lv,
     cls: w.cls,
+    job: w.job ?? 'beginner',
+    activeTitle: w.activeTitle ?? null,
+    equippedPet: w.equippedPet ?? null,
     onGround: w.onGround,
     onLadder: w.onLadder,
     walkDist: w.walkDist,
@@ -130,6 +174,9 @@ export function applyWireUpdateToRemote(
   existing.face = w.face;
   existing.lv = w.lv;
   existing.cls = w.cls;
+  existing.job = w.job ?? 'beginner';
+  existing.activeTitle = w.activeTitle ?? null;
+  existing.equippedPet = w.equippedPet ?? null;
   existing.onGround = w.onGround;
   existing.onLadder = w.onLadder;
   existing.walkDist = w.walkDist;
@@ -165,6 +212,7 @@ export function computeMapCounts(players: Iterable<{ mapId: MapId }>): Record<Ma
     ember: 0,
     frostpeak: 0,
     citadel: 0,
+    arena: 0,
   };
   for (const p of players) {
     if (isValidMapId(p.mapId)) {
@@ -191,25 +239,39 @@ export function filterPlayersInMap<T extends { id: string; mapId: MapId }>(
 export interface SanitizedCloudSave {
   uid: string;
   displayName: string;
-  mapId: MapId;
+  mapId: WorldMapId;
   x: number;
   y: number;
   hp: number;
   maxHp: number;
+  mp: number;
+  maxMp: number;
   lv: number;
   xp: number;
   coin: number;
   atk: number;
   def: number;
+  job: JobId;
+  ap: number;
+  sp: number;
+  stats: StatAllocation;
+  skillLevels: SkillLevels;
   potions: number;
   kills: number;
   bossKills: number;
   etcCollected: number;
+  craftsDone: number;
+  bestArenaWave: number;
   questIndex: number;
   questProgress: number;
   inventory: InventoryEntry[];
   equipped: Record<EquipSlot, string | null>;
   starLevels: Record<string, number>;
+  equippedPet: string | null;
+  pets: PetInstance[];
+  activeTitle: string | null;
+  unlockedTitles: string[];
+  claimedAchievements: string[];
   dailyUnlockedDay: number;
   dailyClaimedDays: number[];
   eventClaimedIds: string[];
@@ -221,7 +283,7 @@ export function buildSanitizedCloudSave(
   displayName: string,
   p: PlayerState
 ): SanitizedCloudSave {
-  const cleanInventory: InventoryEntry[] = p.inventory
+  const cleanInventory: InventoryEntry[] = (p.inventory || [])
     .filter((entry) => entry && typeof entry.itemId === 'string' && entry.itemId.length > 0 && entry.qty >= 1)
     .slice(0, MAX_INVENTORY_ENTRIES)
     .map((entry) => ({
@@ -233,27 +295,68 @@ export function buildSanitizedCloudSave(
   const starEntries = Object.entries(p.starLevels || {}).slice(0, MAX_STAR_ENTRIES);
   for (const [k, v] of starEntries) {
     if (typeof k === 'string' && k.length > 0 && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
-      cleanStars[k.slice(0, 40)] = Math.min(10, Math.round(v));
+      cleanStars[k.slice(0, 40)] = Math.min(MAX_STAR_FORCE_SAVE, Math.round(v));
     }
   }
+
+  const cleanPets: PetInstance[] = (p.pets || [])
+    .filter((pt) => pt && typeof pt.id === 'string' && pt.id.length > 0)
+    .slice(0, MAX_PETS_OWNED)
+    .map((pt) => ({
+      id: pt.id.slice(0, 40),
+      lv: Math.round(clampNumber(pt.lv, 1, 10, 1)),
+      xp: Math.round(clampNumber(pt.xp, 0, 5000, 0)),
+    }));
+
+  const cleanTitles = (p.unlockedTitles || [])
+    .filter((t) => typeof t === 'string' && t.length > 0)
+    .map((t) => t.slice(0, 40))
+    .slice(0, MAX_TITLES_UNLOCKED);
+
+  const cleanAchievements = (p.claimedAchievements || [])
+    .filter((a) => typeof a === 'string' && a.length > 0)
+    .map((a) => a.slice(0, 40))
+    .slice(0, MAX_ACHIEVEMENTS_CLAIMED);
+
+  // Coerce transient arena instance back to Maple Village for persistent save
+  const savableMapId: WorldMapId = isSavableMapId(p.mapId) ? p.mapId : 'town';
 
   return {
     uid: uid.slice(0, MAX_UID_LEN),
     displayName: sanitizeDisplayName(displayName),
-    mapId: isValidMapId(p.mapId) ? p.mapId : 'town',
-    x: Math.round(clampNumber(p.x, 0, 5000, 520)),
-    y: Math.round(clampNumber(p.y, -200, 1200, 404)),
+    mapId: savableMapId,
+    x: Math.round(clampNumber(savableMapId === p.mapId ? p.x : 520, 0, 5000, 520)),
+    y: Math.round(clampNumber(savableMapId === p.mapId ? p.y : 404, -200, 1200, 404)),
     hp: Math.round(clampNumber(p.hp, 0, 100000, 100)),
     maxHp: Math.round(clampNumber(p.maxHp, 1, 100000, 100)),
+    mp: Math.round(clampNumber(p.mp, 0, 100000, 60)),
+    maxMp: Math.round(clampNumber(p.maxMp, 1, 100000, 60)),
     lv: Math.round(clampNumber(p.lv, 1, 999, 1)),
     xp: Math.round(clampNumber(p.xp, 0, 10000000, 0)),
     coin: Math.round(clampNumber(p.coin, 0, 100000000, 0)),
     atk: Math.round(clampNumber(p.atk, 1, 100000, 10)),
     def: Math.round(clampNumber(p.def, 0, 100000, 0)),
+    job: isValidJobId(p.job) ? p.job : 'beginner',
+    ap: Math.round(clampNumber(p.ap, 0, 5000, 0)),
+    sp: Math.round(clampNumber(p.sp, 0, 1000, 0)),
+    stats: {
+      str: Math.round(clampNumber(p.stats?.str, 0, 2000, 0)),
+      dex: Math.round(clampNumber(p.stats?.dex, 0, 2000, 0)),
+      vit: Math.round(clampNumber(p.stats?.vit, 0, 2000, 0)),
+      luk: Math.round(clampNumber(p.stats?.luk, 0, 2000, 0)),
+    },
+    skillLevels: {
+      slash: Math.round(clampNumber(p.skillLevels?.slash, 1, 10, 1)),
+      blessing: Math.round(clampNumber(p.skillLevels?.blessing, 1, 10, 1)),
+      ultimate: Math.round(clampNumber(p.skillLevels?.ultimate, 1, 10, 1)),
+      mastery: Math.round(clampNumber(p.skillLevels?.mastery, 0, 10, 0)),
+    },
     potions: Math.round(clampNumber(p.potions, 0, 9999, 0)),
     kills: Math.round(clampNumber(p.kills, 0, 10000000, 0)),
     bossKills: Math.round(clampNumber(p.bossKills, 0, 1000000, 0)),
     etcCollected: Math.round(clampNumber(p.etcCollected, 0, 10000000, 0)),
+    craftsDone: Math.round(clampNumber(p.craftsDone, 0, 1000000, 0)),
+    bestArenaWave: Math.round(clampNumber(p.bestArenaWave, 0, 10, 0)),
     questIndex: Math.round(clampNumber(p.questIndex, 0, 50, 0)),
     questProgress: Math.round(clampNumber(p.questProgress, 0, 1000, 0)),
     inventory: cleanInventory,
@@ -264,6 +367,11 @@ export function buildSanitizedCloudSave(
       ring: p.equipped.ring ? p.equipped.ring.slice(0, 40) : null,
     },
     starLevels: cleanStars,
+    equippedPet: p.equippedPet ? p.equippedPet.slice(0, 40) : null,
+    pets: cleanPets,
+    activeTitle: p.activeTitle ? p.activeTitle.slice(0, 40) : null,
+    unlockedTitles: cleanTitles,
+    claimedAchievements: cleanAchievements,
     dailyUnlockedDay: Math.round(clampNumber(p.dailyUnlockedDay, 1, 7, 1)),
     dailyClaimedDays: (p.dailyClaimedDays || [])
       .filter((d) => typeof d === 'number' && Number.isInteger(d) && d >= 1 && d <= 7)
@@ -275,3 +383,4 @@ export function buildSanitizedCloudSave(
     unseenBagCount: Math.round(clampNumber(p.unseenBagCount, 0, 9999, 0)),
   };
 }
+

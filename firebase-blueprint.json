@@ -39,7 +39,7 @@
     },
     "PlayerSave": {
       "title": "PlayerSave",
-      "description": "Persistent RPG character progression, inventory, equipment, and quest state for an authenticated user.",
+      "description": "Persistent RPG character progression, job class, stats, skills, pets, titles, achievements, inventory, equipment, and quest state for an authenticated user.",
       "type": "object",
       "properties": {
         "uid": {
@@ -62,15 +62,34 @@
         "y": { "type": "number" },
         "hp": { "type": "number" },
         "maxHp": { "type": "number" },
+        "mp": { "type": "number" },
+        "maxMp": { "type": "number" },
         "lv": { "type": "integer" },
         "xp": { "type": "number" },
         "coin": { "type": "number" },
         "atk": { "type": "number" },
         "def": { "type": "number" },
+        "job": {
+          "type": "string",
+          "enum": ["beginner", "warrior", "ranger", "mage"],
+          "maxLength": 20
+        },
+        "ap": { "type": "integer" },
+        "sp": { "type": "integer" },
+        "stats": {
+          "type": "object",
+          "description": "Allocated AP points across str, dex, vit, and luk."
+        },
+        "skillLevels": {
+          "type": "object",
+          "description": "Upgraded skill ranks for slash, blessing, ultimate, and mastery."
+        },
         "potions": { "type": "integer" },
         "kills": { "type": "integer" },
         "bossKills": { "type": "integer" },
         "etcCollected": { "type": "integer" },
+        "craftsDone": { "type": "integer" },
+        "bestArenaWave": { "type": "integer" },
         "questIndex": { "type": "integer" },
         "questProgress": { "type": "integer" },
         "inventory": {
@@ -83,7 +102,29 @@
         },
         "starLevels": {
           "type": "object",
-          "description": "Star Force enhancement levels keyed by item ID."
+          "description": "Star Force enhancement levels keyed by item ID (0..12)."
+        },
+        "equippedPet": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Currently summoned pet ID or null."
+        },
+        "pets": {
+          "type": "array",
+          "description": "Owned pets with level and xp (max 10)."
+        },
+        "activeTitle": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Equipped character title ID or null."
+        },
+        "unlockedTitles": {
+          "type": "array",
+          "description": "Unlocked character title IDs (max 20)."
+        },
+        "claimedAchievements": {
+          "type": "array",
+          "description": "Claimed achievement milestone IDs (max 30)."
         },
         "dailyUnlockedDay": { "type": "integer" },
         "dailyClaimedDays": {
@@ -112,25 +153,87 @@
         "y",
         "hp",
         "maxHp",
+        "mp",
+        "maxMp",
         "lv",
         "xp",
         "coin",
         "atk",
         "def",
+        "job",
+        "ap",
+        "sp",
+        "stats",
+        "skillLevels",
         "potions",
         "kills",
         "bossKills",
         "etcCollected",
+        "craftsDone",
+        "bestArenaWave",
         "questIndex",
         "questProgress",
         "inventory",
         "equipped",
         "starLevels",
+        "equippedPet",
+        "pets",
+        "activeTitle",
+        "unlockedTitles",
+        "claimedAchievements",
         "dailyUnlockedDay",
         "dailyClaimedDays",
         "eventClaimedIds",
         "unseenBagCount",
         "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII player ranking snapshot ordered by combat power score.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "job": {
+          "type": "string",
+          "enum": ["beginner", "warrior", "ranger", "mage"],
+          "maxLength": 20
+        },
+        "lv": { "type": "integer" },
+        "powerScore": { "type": "integer" },
+        "bossKills": { "type": "integer" },
+        "bestArenaWave": { "type": "integer" },
+        "activeTitle": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "isGm": { "type": "boolean" },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "job",
+        "lv",
+        "powerScore",
+        "bossKills",
+        "bestArenaWave",
+        "activeTitle",
+        "isGm",
         "updatedAt"
       ]
     }
@@ -143,6 +246,11 @@
     "/saves/{userId}": {
       "schema": { "$ref": "#/entities/PlayerSave" },
       "description": "Owner-only persistent RPG save state."
+    },
+    "/leaderboards/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public non-PII hero power rankings."
     }
   }
 }
+
