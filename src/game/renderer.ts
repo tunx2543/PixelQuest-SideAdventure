@@ -1,3 +1,12 @@
+import {
+  HERO_CELL_SIZE,
+  computeDashAfterimages,
+  getJobSpriteKey,
+  getJobVfxPalette,
+  getJobVfxSprites,
+  selectHeroAnimPose,
+  type HeroAnimPose,
+} from './animation';
 import { CANVAS_H, CANVAS_W } from './maps';
 import { PET_DEFS, TITLE_DEFS } from './systems';
 import type {
@@ -5,6 +14,7 @@ import type {
   Enemy,
   FloatingText,
   GameMap,
+  JobId,
   Ladder,
   NpcDef,
   Particle,
@@ -26,6 +36,7 @@ export interface RenderContext {
   heroSurface: HTMLCanvasElement | null;
   mapArtSurfaces: (HTMLCanvasElement | null)[];
   monsterSurfaces: Record<string, HTMLImageElement | HTMLCanvasElement | null>;
+  spriteSurfaces: Record<string, HTMLImageElement | null>;
   player: PlayerState;
   remotePlayers: RemotePlayer[];
   localPlayerName: string;
@@ -39,6 +50,7 @@ export interface RenderContext {
   ambientParticles: { x: number; y: number; vx: number; vy: number; size: number; phase: number }[];
   attackTimer: number;
   skill1Timer: number;
+  skill2Timer: number;
   skill3Timer: number;
   petPos: { x: number; y: number } | null;
   effectiveMaxHp: number;
@@ -46,6 +58,569 @@ export interface RenderContext {
   nearNpc: NpcDef | null;
   questReady: boolean;
   showHudHints: boolean;
+}
+
+function isImgReady(img: HTMLImageElement | null | undefined): img is HTMLImageElement {
+  return Boolean(img && img.complete && img.naturalWidth > 0);
+}
+
+let dashTintCanvas: HTMLCanvasElement | null = null;
+function getDashTintCanvas(): HTMLCanvasElement {
+  if (!dashTintCanvas) {
+    dashTintCanvas = document.createElement('canvas');
+    dashTintCanvas.width = HERO_CELL_SIZE;
+    dashTintCanvas.height = HERO_CELL_SIZE;
+  }
+  return dashTintCanvas;
+}
+
+function drawHeroSpriteFrame(
+  ctx: CanvasRenderingContext2D,
+  sheet: HTMLImageElement,
+  pose: HeroAnimPose,
+  cx: number,
+  bottomY: number,
+  face: 1 | -1,
+  scaleX: number,
+  scaleY: number,
+  tintColor?: string
+): void {
+  const sx = pose.col * HERO_CELL_SIZE;
+  const sy = pose.row * HERO_CELL_SIZE;
+  const drawSize = 86;
+  const footAnchorY = 80;
+
+  ctx.save();
+  ctx.translate(cx, bottomY + pose.bobY);
+  ctx.scale(face * scaleX * pose.stretchX, scaleY * pose.stretchY);
+  if (pose.tiltRad !== 0) ctx.rotate(pose.tiltRad);
+  ctx.imageSmoothingEnabled = false;
+
+  if (tintColor) {
+    const off = getDashTintCanvas();
+    const octx = off.getContext('2d');
+    if (octx) {
+      octx.clearRect(0, 0, HERO_CELL_SIZE, HERO_CELL_SIZE);
+      octx.globalCompositeOperation = 'source-over';
+      octx.imageSmoothingEnabled = false;
+      octx.drawImage(sheet, sx, sy, HERO_CELL_SIZE, HERO_CELL_SIZE, 0, 0, HERO_CELL_SIZE, HERO_CELL_SIZE);
+      octx.globalCompositeOperation = 'source-atop';
+      octx.fillStyle = tintColor;
+      octx.fillRect(0, 0, HERO_CELL_SIZE, HERO_CELL_SIZE);
+      octx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(off, 0, 0, HERO_CELL_SIZE, HERO_CELL_SIZE, -drawSize / 2, -footAnchorY, drawSize, drawSize);
+      ctx.restore();
+      return;
+    }
+  }
+
+  ctx.drawImage(sheet, sx, sy, HERO_CELL_SIZE, HERO_CELL_SIZE, -drawSize / 2, -footAnchorY, drawSize, drawSize);
+  ctx.restore();
+}
+
+function drawVfxSprite(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | null | undefined,
+  cx: number,
+  cy: number,
+  drawW: number,
+  drawH: number,
+  face: 1 | -1,
+  alpha = 1,
+  rotRad = 0,
+  anchorBottom = false
+): void {
+  if (!isImgReady(img) || alpha <= 0.01) return;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.translate(cx, cy);
+  ctx.scale(face, 1);
+  if (rotRad !== 0) ctx.rotate(rotRad);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  const yOff = anchorBottom ? -drawH : -drawH / 2;
+  ctx.drawImage(img, -drawW / 2, yOff, drawW, drawH);
+  ctx.restore();
+}
+
+function drawCrescentSlash(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  face: 1 | -1,
+  radius: number,
+  thickness: number,
+  startAngle: number,
+  endAngle: number,
+  outerColor: string,
+  coreColor: string,
+  alpha: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(face, 1);
+  ctx.globalAlpha = alpha;
+
+  // Tapered crescent blade arc polygon
+  const steps = 16;
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const a = startAngle + (endAngle - startAngle) * t;
+    const rOuter = radius + Math.sin(t * Math.PI) * (thickness * 0.55);
+    const px = Math.cos(a) * rOuter;
+    const py = Math.sin(a) * rOuter * 0.85;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  for (let i = steps; i >= 0; i--) {
+    const t = i / steps;
+    const a = startAngle + (endAngle - startAngle) * t;
+    const rInner = radius - Math.sin(t * Math.PI) * (thickness * 0.52);
+    const px = Math.cos(a) * rInner;
+    const py = Math.sin(a) * rInner * 0.85;
+    ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = outerColor;
+  ctx.fill();
+
+  // Bright inner energy edge
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const a = startAngle + (endAngle - startAngle) * t;
+    const rOuter = radius + Math.sin(t * Math.PI) * (thickness * 0.24);
+    const px = Math.cos(a) * rOuter;
+    const py = Math.sin(a) * rOuter * 0.85;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  for (let i = steps; i >= 0; i--) {
+    const t = i / steps;
+    const a = startAngle + (endAngle - startAngle) * t;
+    const rInner = radius - Math.sin(t * Math.PI) * (thickness * 0.16);
+    const px = Math.cos(a) * rInner;
+    const py = Math.sin(a) * rInner * 0.85;
+    ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = coreColor;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCombatVfx(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  face: 1 | -1,
+  job: JobId | undefined,
+  simTime: number,
+  attackTimer: number,
+  skill1Timer: number,
+  skill2Timer: number,
+  skill3Timer: number,
+  spriteSurfaces: Record<string, HTMLImageElement | null>
+): void {
+  const pal = getJobVfxPalette(job);
+  const vfx = getJobVfxSprites(job);
+  const cx = x + w / 2;
+  const midY = y + h * 0.52;
+  const groundY = y + h;
+
+  // Skill 2: Maple Blessing cast pillar + enchantment halo crest
+  if (skill2Timer > 0) {
+    const p2 = Math.max(0, Math.min(1, 1 - skill2Timer / 0.75));
+    const pillarAlpha = Math.sin(Math.min(1, p2 * 1.1) * Math.PI) * 0.72;
+    const haloScale = 0.75 + p2 * 0.6;
+    drawVfxSprite(
+      ctx,
+      spriteSurfaces[vfx.skill2Halo],
+      cx,
+      midY - 6,
+      118 * haloScale,
+      118 * haloScale,
+      1,
+      (1 - p2) * 0.68,
+      simTime * 2.4
+    );
+    drawVfxSprite(
+      ctx,
+      spriteSurfaces[vfx.skill2Pillar],
+      cx,
+      groundY + 6,
+      114 * (0.9 + p2 * 0.16),
+      146 * (0.88 + p2 * 0.2),
+      1,
+      pillarAlpha,
+      0,
+      true
+    );
+  }
+
+  // Skill 3: Class Ultimate 2D Graphic Art Sequence
+  if (skill3Timer > 0) {
+    const prog = Math.max(0, Math.min(1, 1 - skill3Timer / 0.72));
+    const fadeTail = prog > 0.78 ? Math.max(0, 1 - (prog - 0.78) / 0.22) : 1;
+
+    if (job === 'mage') {
+      const impactX = cx + face * 94;
+      const circleImg = spriteSurfaces[vfx.ultGround];
+      if (isImgReady(circleImg)) {
+        ctx.save();
+        ctx.translate(impactX, groundY - 4);
+        ctx.scale(1, 0.36);
+        ctx.rotate(simTime * 2.8);
+        ctx.globalAlpha = Math.min(0.95, 0.35 + prog * 1.6) * fadeTail;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        const cSize = 186 + prog * 34;
+        ctx.drawImage(circleImg, -cSize / 2, -cSize / 2, cSize, cSize);
+        ctx.restore();
+      }
+
+      // Descending blazing star meteor comet
+      const metProg = Math.min(1, prog / 0.38);
+      if (prog < 0.44) {
+        const startX = impactX - face * 116;
+        const startY = y - 165;
+        const mx = startX + (impactX - startX) * metProg;
+        const my = startY + (groundY - 46 - startY) * metProg;
+        const mScale = 0.88 + metProg * 0.28;
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces[vfx.ultMain],
+          mx,
+          my,
+          144 * mScale,
+          144 * mScale,
+          face,
+          prog < 0.36 ? 0.98 : Math.max(0, 1 - (prog - 0.36) / 0.08)
+        );
+      }
+
+      // Inferno detonation plume + arcane crystal eruption + impact star flare
+      if (prog >= 0.34) {
+        const exp = (prog - 0.34) / 0.66;
+        const pop = Math.min(1, exp * 3.2);
+        const burstAlpha = exp > 0.7 ? Math.max(0, 1 - (exp - 0.7) / 0.3) : 1;
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces.vfx_mage_crystals,
+          impactX,
+          groundY + 6,
+          164 * (0.7 + pop * 0.35),
+          126 * (0.55 + pop * 0.48),
+          face,
+          burstAlpha * 0.92,
+          0,
+          true
+        );
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces[vfx.ultImpact],
+          impactX,
+          groundY + 8,
+          208 * (0.65 + pop * 0.4),
+          208 * (0.6 + pop * 0.45),
+          face,
+          burstAlpha
+        , 0, true);
+        if (exp < 0.42) {
+          drawVfxSprite(
+            ctx,
+            spriteSurfaces[vfx.hitFlash],
+            impactX,
+            groundY - 38,
+            136 * (0.7 + exp * 1.4),
+            136 * (0.7 + exp * 1.4),
+            1,
+            (1 - exp / 0.42) * 0.95,
+            exp * 0.8
+          );
+        }
+      }
+      return;
+    }
+
+    if (job === 'ranger') {
+      // Bow release sonic wind cone at hero
+      if (prog < 0.5) {
+        const fp = prog / 0.5;
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces.vfx_ranger_flash,
+          cx + face * (26 + fp * 22),
+          midY - 8,
+          112 * (0.75 + fp * 0.4),
+          112 * (0.75 + fp * 0.4),
+          face,
+          (1 - fp) * 0.95,
+          -0.25
+        );
+      }
+
+      // Multi-wave diagonal Tempest Arrow Volleys + piercing gale arrows
+      for (let wIdx = 0; wIdx < 2; wIdx++) {
+        const delay = wIdx * 0.16;
+        const vp = Math.max(0, Math.min(1, (prog - delay) / 0.68));
+        if (vp <= 0) continue;
+        const vx = cx + face * (56 + wIdx * 78) + face * vp * 26;
+        const vy = y - 105 + vp * 120;
+        const vAlpha = vp > 0.72 ? Math.max(0, 1 - (vp - 0.72) / 0.28) : Math.min(1, vp * 4);
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces[vfx.ultMain],
+          vx,
+          vy,
+          172,
+          172,
+          face,
+          vAlpha
+        );
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces[vfx.ultGround],
+          vx + face * 26,
+          vy - 10,
+          114,
+          114,
+          face,
+          vAlpha * 0.9
+        );
+      }
+
+      // Twin frost-wind cyclone impacts on ground
+      if (prog > 0.28) {
+        const ip = (prog - 0.28) / 0.72;
+        const iAlpha = ip > 0.68 ? Math.max(0, 1 - (ip - 0.68) / 0.32) : Math.min(1, ip * 3.2);
+        const pop = 0.7 + Math.min(1, ip * 2.5) * 0.35;
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces[vfx.ultImpact],
+          cx + face * 74,
+          groundY + 6,
+          144 * pop,
+          112 * pop,
+          face,
+          iAlpha,
+          0,
+          true
+        );
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces[vfx.ultImpact],
+          cx + face * 156,
+          groundY + 6,
+          132 * pop,
+          104 * pop,
+          -face as 1 | -1,
+          iAlpha * 0.9,
+          0,
+          true
+        );
+      }
+      return;
+    }
+
+    if (job === 'warrior') {
+      const slamX = cx + face * 74;
+      // Blazing Dragon Spirit aura flare behind Warrior
+      drawVfxSprite(
+        ctx,
+        spriteSurfaces.vfx_warrior_dragon,
+        cx,
+        groundY + 6,
+        142 * (0.86 + prog * 0.2),
+        134 * (0.86 + prog * 0.2),
+        face,
+        (prog < 0.6 ? 0.92 : Math.max(0, 1 - (prog - 0.6) / 0.4)) * fadeTail,
+        0,
+        true
+      );
+
+      // Colossal crimson-gold greatsword cleave sweep
+      if (prog < 0.72) {
+        const sp = prog / 0.72;
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces[vfx.ultMain],
+          cx + face * (42 + sp * 28),
+          midY - 12,
+          184 * (0.88 + sp * 0.22),
+          184 * (0.88 + sp * 0.22),
+          face,
+          sp > 0.6 ? Math.max(0, 1 - (sp - 0.6) / 0.4) : 0.98,
+          -0.25 + sp * 0.42
+        );
+      }
+
+      // Ground fiery shockwave ring + volcanic magma eruption
+      if (prog > 0.2) {
+        const gp = (prog - 0.2) / 0.8;
+        const gAlpha = gp > 0.68 ? Math.max(0, 1 - (gp - 0.68) / 0.32) : 0.98;
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces[vfx.ultGround],
+          slamX,
+          groundY - 4,
+          150 + gp * 110,
+          72 + gp * 42,
+          face,
+          gAlpha
+        );
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces[vfx.ultImpact],
+          slamX + face * 12,
+          groundY + 8,
+          178 * (0.72 + Math.min(1, gp * 2.4) * 0.32),
+          178 * (0.55 + Math.min(1, gp * 2.4) * 0.48),
+          face,
+          gAlpha,
+          0,
+          true
+        );
+      }
+      return;
+    }
+
+    // Beginner Super Star / Cross Slash Ultimate
+    drawVfxSprite(
+      ctx,
+      spriteSurfaces.vfx_buff_halo,
+      cx,
+      midY - 6,
+      142 * (0.8 + prog * 0.45),
+      142 * (0.8 + prog * 0.45),
+      1,
+      fadeTail * 0.88,
+      simTime * 3
+    );
+    drawVfxSprite(
+      ctx,
+      spriteSurfaces.vfx_slash_azure,
+      cx + face * (46 + prog * 36),
+      midY - 8,
+      154,
+      154,
+      face,
+      fadeTail,
+      -0.2 + prog * 0.4
+    );
+    drawVfxSprite(
+      ctx,
+      spriteSurfaces.vfx_skill1_maple,
+      cx - face * (26 + prog * 28),
+      midY - 8,
+      138,
+      128,
+      -face as 1 | -1,
+      fadeTail * 0.9
+    );
+    if (prog > 0.22 && prog < 0.72) {
+      drawVfxSprite(ctx, spriteSurfaces[vfx.hitFlash], cx + face * 64, midY - 6, 128, 128, 1, fadeTail, prog);
+    }
+    return;
+  }
+
+  // Skill 1: Maple Flame Crescent Wave Projectile
+  if (skill1Timer > 0) {
+    const progress = Math.max(0, Math.min(1, 1 - skill1Timer / 0.36));
+    const waveX = cx + face * (30 + progress * 116);
+    const alpha = progress > 0.72 ? Math.max(0, 1 - (progress - 0.72) / 0.28) : 0.98;
+    const scale = 0.85 + Math.sin(progress * Math.PI) * 0.26;
+    const waveImg = spriteSurfaces[vfx.skill1];
+    if (isImgReady(waveImg)) {
+      drawVfxSprite(ctx, waveImg, waveX, midY - 4, 134 * scale, 118 * scale, face, alpha);
+      if (progress < 0.55) {
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces.vfx_ranger_flash,
+          cx + face * 22,
+          midY - 4,
+          78,
+          78,
+          face,
+          (1 - progress / 0.55) * 0.65
+        );
+      }
+      return;
+    }
+    drawCrescentSlash(ctx, waveX, midY, face, 46 + progress * 10, 20, -1.28, 1.28, pal.skill1Outer, pal.skill1Core, alpha);
+    return;
+  }
+
+  // Basic Attack per Job Class
+  if (attackTimer > 0) {
+    const progress = Math.max(0, Math.min(1, 1 - attackTimer / 0.24));
+    const alpha = progress > 0.72 ? Math.max(0, 1 - (progress - 0.72) / 0.28) : 0.98;
+
+    if (job === 'ranger') {
+      if (progress < 0.45 && vfx.basicMuzzle) {
+        drawVfxSprite(
+          ctx,
+          spriteSurfaces[vfx.basicMuzzle],
+          cx + face * 24,
+          midY - 4,
+          72,
+          72,
+          face,
+          (1 - progress / 0.45) * 0.9
+        );
+      }
+      const arrowX = cx + face * (28 + progress * 122);
+      const arrowImg = spriteSurfaces[vfx.basicAttack];
+      if (isImgReady(arrowImg)) {
+        drawVfxSprite(ctx, arrowImg, arrowX, midY - 4, 96, 66, face, alpha);
+        return;
+      }
+    } else if (job === 'mage') {
+      const boltX = cx + face * (26 + progress * 94);
+      const orbImg = spriteSurfaces[vfx.basicAttack];
+      if (isImgReady(orbImg)) {
+        const size = 66 + Math.sin(progress * Math.PI) * 18;
+        drawVfxSprite(ctx, orbImg, boltX, midY - 4, size, size, face, alpha, simTime * 9);
+        return;
+      }
+    } else {
+      const slashImg = spriteSurfaces[vfx.basicAttack];
+      if (isImgReady(slashImg)) {
+        const size = job === 'warrior' ? 114 : 106;
+        drawVfxSprite(
+          ctx,
+          slashImg,
+          cx + face * (30 + progress * 18),
+          midY - 6,
+          size,
+          size,
+          face,
+          alpha,
+          -0.22 + progress * 0.4
+        );
+        return;
+      }
+    }
+
+    // Fallback while sprite finishes decoding
+    const sweepOffset = -0.35 + progress * 0.65;
+    drawCrescentSlash(
+      ctx,
+      cx + face * (22 + progress * 14),
+      midY - 2,
+      face,
+      40 + progress * 6,
+      17,
+      -1.35 + sweepOffset,
+      1.05 + sweepOffset,
+      pal.slashOuter,
+      pal.slashCore,
+      alpha
+    );
+  }
 }
 
 function rrect(
@@ -541,84 +1116,60 @@ function drawNpcs(
   nearNpc: NpcDef | null,
   questReady: boolean,
   simTime: number,
-  showTags: boolean
+  showTags: boolean,
+  spriteSurfaces: Record<string, HTMLImageElement | null>
 ): void {
   for (const npc of npcs) {
     const isNear = nearNpc?.id === npc.id;
-    const bob = Math.sin(simTime * 3 + npc.x) * 1.6;
+    const breath = Math.sin(simTime * 3.1 + npc.x * 0.05);
     const x = npc.x;
-    const y = npc.y + bob;
+    const npcSprite = spriteSurfaces[`npc_${npc.id}`];
 
     ctx.save();
-    // Shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    // Soft ground shadow beneath NPC feet
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
     ctx.beginPath();
-    ctx.ellipse(x, npc.y - 2, 16, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, npc.y - 2, 18, 5.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Body / Cloak
-    ctx.fillStyle = npc.shirtColor;
-    rrect(ctx, x - 12, y - 34, 24, 24, 6);
-    ctx.fill();
-    // Legs
-    ctx.fillStyle = '#38324a';
-    ctx.fillRect(x - 8, y - 11, 6, 11);
-    ctx.fillRect(x + 2, y - 11, 6, 11);
+    if (isImgReady(npcSprite)) {
+      const size = 82;
+      const sx = 1 - breath * 0.012;
+      const sy = 1 + breath * 0.018;
+      ctx.save();
+      ctx.translate(x, npc.y);
+      ctx.scale(npc.face * sx, sy);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(npcSprite, -size / 2, -size + 4, size, size);
+      ctx.restore();
 
-    // Head
-    ctx.fillStyle = '#f5cfb0';
-    rrect(ctx, x - 11, y - 54, 22, 21, 7);
-    ctx.fill();
-
-    // Eyes
-    const ex = npc.face > 0 ? 3 : -3;
-    ctx.fillStyle = '#1f2336';
-    ctx.fillRect(x - 5 + ex, y - 45, 3, 4);
-    ctx.fillRect(x + 2 + ex, y - 45, 3, 4);
-
-    // Role accessories
-    if (npc.id === 'elder') {
-      // Beard + Maple Staff
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(x - 6, y - 38, 12, 10);
-      ctx.fillStyle = '#855333';
-      ctx.fillRect(x + 14, y - 56, 4, 56);
-      ctx.fillStyle = '#ff7d3b';
-      ctx.beginPath();
-      ctx.arc(x + 16, y - 58, 6, 0, Math.PI * 2);
+      // Subtle atmospheric role accent sparkles (non-obtrusive)
+      if (npc.id === 'bronz') {
+        const spark = (simTime * 2.4) % 1;
+        ctx.fillStyle = `rgba(255, 178, 74, ${(1 - spark) * 0.75})`;
+        ctx.fillRect(x - 14 + npc.face * 4, npc.y - 24 - spark * 18, 3, 3);
+      } else if (npc.id === 'elder') {
+        ctx.fillStyle = `rgba(255, 206, 94, ${(0.45 + Math.sin(simTime * 5) * 0.25).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(x + npc.face * 20, npc.y - 52, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      const y = npc.y + breath * 1.4;
+      ctx.fillStyle = npc.shirtColor;
+      rrect(ctx, x - 12, y - 34, 24, 24, 6);
       ctx.fill();
-    } else if (npc.id === 'lily') {
-      // Hair & sun hat
-      ctx.fillStyle = npc.hairColor;
-      ctx.fillRect(x - 12, y - 53, 24, 7);
-      ctx.fillStyle = npc.hatColor;
-      ctx.fillRect(x - 16, y - 57, 32, 6);
-      ctx.fillStyle = '#eb6c7d';
-      ctx.fillRect(x - 10, y - 61, 20, 5);
-    } else if (npc.id === 'kai') {
-      // Knight helmet plume & cape
-      ctx.fillStyle = '#9aaec7';
-      ctx.fillRect(x - 12, y - 58, 24, 9);
-      ctx.fillStyle = npc.hatColor;
-      ctx.fillRect(x - 4, y - 66, 8, 9);
-    } else if (npc.id === 'bronz') {
-      // Blacksmith leather apron, goggles, and forge hammer
-      ctx.fillStyle = '#633720';
-      ctx.fillRect(x - 9, y - 32, 18, 22);
-      ctx.fillStyle = '#ff9a3d';
-      ctx.fillRect(x - 11, y - 57, 22, 6);
-      ctx.fillStyle = '#52c4ff';
-      ctx.fillRect(x - 8, y - 56, 6, 4);
-      ctx.fillRect(x + 2, y - 56, 6, 4);
-      ctx.fillStyle = '#7c4c2a';
-      ctx.fillRect(x - 17, y - 40, 4, 24);
-      ctx.fillStyle = '#a2b2c4';
-      ctx.fillRect(x - 21, y - 46, 12, 8);
+      ctx.fillStyle = '#38324a';
+      ctx.fillRect(x - 8, y - 11, 6, 11);
+      ctx.fillRect(x + 2, y - 11, 6, 11);
+      ctx.fillStyle = '#f5cfb0';
+      rrect(ctx, x - 11, y - 54, 22, 21, 7);
+      ctx.fill();
     }
 
     if (showTags) {
       // Floating Quest / Role Bubble above head (vector-drawn icons so Linux Chromium always renders crisply)
-      const badgeY = y - 76 + Math.sin(simTime * 5) * 3;
+      const badgeY = npc.y - 82 + Math.sin(simTime * 5) * 3;
       ctx.fillStyle =
         npc.role === 'quest'
           ? questReady
@@ -1481,7 +2032,8 @@ function drawEnemies(
   ctx: CanvasRenderingContext2D,
   enemies: Enemy[],
   simTime: number,
-  monsterSurfaces: Record<string, HTMLImageElement | HTMLCanvasElement | null>
+  monsterSurfaces: Record<string, HTMLImageElement | HTMLCanvasElement | null>,
+  spriteSurfaces: Record<string, HTMLImageElement | null>
 ): void {
   for (const e of enemies) {
     if (!e.alive && e.koTimer <= 0) continue;
@@ -1541,6 +2093,23 @@ function drawEnemies(
       drawWolfSprite(ctx, e, x, y, simTime);
     } else {
       drawWraithSprite(ctx, e, x, y, simTime);
+    }
+
+    // Crisp 2D graphic starburst impact flash when enemy is hit
+    if (e.hitFlash > 0) {
+      const fProg = Math.min(1, e.hitFlash / 0.14);
+      const flashSize = Math.max(66, Math.min(118, e.w * 1.45)) * (0.85 + fProg * 0.3);
+      drawVfxSprite(
+        ctx,
+        spriteSurfaces.vfx_crit_flash,
+        x + e.w / 2,
+        y + e.h * 0.45,
+        flashSize,
+        flashSize,
+        1,
+        Math.min(0.95, fProg * 1.25),
+        e.phaseOffset
+      );
     }
 
     // HP Bar & Tier Badge
@@ -1728,35 +2297,96 @@ function drawDrops(ctx: CanvasRenderingContext2D, drops: Drop[], simTime: number
 }
 
 function drawPlayer(rc: RenderContext): void {
-  const { ctx, player: p, heroSurface, attackTimer, simTime } = rc;
+  const { ctx, player: p, heroSurface, spriteSurfaces, attackTimer, skill1Timer, skill2Timer, skill3Timer, simTime } = rc;
   ctx.save();
 
   // Blink when invulnerable after taking damage
   if (p.invuln > 0 && Math.floor(simTime * 20) % 2 === 0) {
-    ctx.globalAlpha = 0.45;
+    ctx.globalAlpha = 0.48;
   }
-
-  // Ground shadow directly beneath hero feet (cast onto current surface or floor)
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-  ctx.beginPath();
-  ctx.ellipse(p.x + p.w / 2, p.y + p.h - 1, 16, 4.5, 0, 0, Math.PI * 2);
-  ctx.fill();
 
   const cx = p.x + p.w / 2;
   const bottomY = p.y + p.h;
-  ctx.translate(cx, bottomY);
-  ctx.scale(p.scaleX, p.scaleY);
-  ctx.translate(-cx, -bottomY);
+  const pal = getJobVfxPalette(p.job);
 
-  let frame = 0;
-  if (attackTimer > 0) frame = 7;
-  else if (!p.onGround && !p.onLadder) frame = 4;
-  else if (Math.abs(p.vx) > 0.1 || p.onLadder) frame = (Math.floor(p.walkDist / 26) % 2) + 2;
-  else frame = Math.floor(simTime * 2) % 2;
+  // Ground shadow directly beneath hero feet
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(cx, bottomY - 1, 17, 4.8, 0, 0, Math.PI * 2);
+  ctx.fill();
 
-  if (heroSurface) {
-    const sx = (frame % 4) * 96;
-    const sy = Math.floor(frame / 4) * 128;
+  // Evolving level-tier aura beneath hero (no boxy fillRect attachments)
+  if (p.lv >= 16) {
+    ctx.save();
+    ctx.globalAlpha = 0.34 + Math.sin(simTime * 4.5) * 0.1;
+    ctx.strokeStyle = '#d8a5ff';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(cx, bottomY - 2, 26, 7.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else if (p.lv >= 11) {
+    ctx.save();
+    ctx.globalAlpha = 0.26 + Math.sin(simTime * 4) * 0.08;
+    ctx.strokeStyle = '#58eaff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, bottomY - 2, 22, 6.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const pose = selectHeroAnimPose({
+    onGround: p.onGround,
+    onLadder: p.onLadder,
+    vx: p.vx,
+    vy: p.vy,
+    walkDist: p.walkDist,
+    attackTimer,
+    skill1Timer,
+    skill3Timer,
+    skill3Duration: 0.72,
+    dashTimer: p.dashTimer,
+    simTime,
+  });
+
+  const jobSheet = spriteSurfaces[getJobSpriteKey(p.job)] || spriteSurfaces.hero_beginner;
+
+  // Sprite-based ghost afterimage trail + 2D sonic wind slipstream during Dash
+  if (p.dashTimer > 0) {
+    const dashIntensity = Math.min(1, p.dashTimer / 0.18);
+    drawVfxSprite(
+      ctx,
+      spriteSurfaces.vfx_dash_streak,
+      cx - p.face * 18,
+      p.y + p.h * 0.52,
+      128,
+      86,
+      p.face,
+      0.85 * dashIntensity
+    );
+    if (isImgReady(jobSheet)) {
+      const ghosts = computeDashAfterimages(p.face, p.dashTimer);
+      for (const g of ghosts) {
+        ctx.save();
+        ctx.globalAlpha = g.alpha;
+        drawHeroSpriteFrame(ctx, jobSheet, pose, cx + g.offsetX, bottomY + g.offsetY, p.face, p.scaleX, p.scaleY, pal.dashTint);
+        ctx.restore();
+      }
+    }
+  }
+
+  // Primary animated 2D Pixel Art Hero Character
+  if (isImgReady(jobSheet)) {
+    drawHeroSpriteFrame(ctx, jobSheet, pose, cx, bottomY, p.face, p.scaleX, p.scaleY);
+  } else if (heroSurface) {
+    ctx.save();
+    ctx.translate(cx, bottomY);
+    ctx.scale(p.scaleX, p.scaleY);
+    ctx.translate(-cx, -bottomY);
+    const fallbackFrame = pose.frameIndex % 8;
+    const sx = (fallbackFrame % 4) * 96;
+    const sy = Math.floor(fallbackFrame / 4) * 128;
     ctx.save();
     if (p.face < 0) {
       ctx.translate(2 * p.x + 38, 0);
@@ -1764,176 +2394,63 @@ function drawPlayer(rc: RenderContext): void {
     }
     ctx.drawImage(heroSurface, sx, sy, 96, 128, p.x - 29, p.y - 52, 96, 128);
     ctx.restore();
-  } else {
-    ctx.fillStyle = '#e8b98c';
-    ctx.fillRect(p.x + 7, p.y + 2, 21, 20);
-    ctx.fillStyle = '#68452e';
-    ctx.fillRect(p.x + 5, p.y, 25, 9);
-    ctx.fillStyle = '#315b9a';
-    ctx.fillRect(p.x + 6, p.y + 21, 23, 24);
-    ctx.fillStyle = '#493d63';
-    ctx.fillRect(p.x + 5, p.y + 43, 10, 12);
-    ctx.fillRect(p.x + 20, p.y + 43, 10, 12);
-  }
-
-  // Evolving equipment & aura
-  if (p.lv >= 6) {
-    ctx.fillStyle = '#9eb8d7';
-    ctx.fillRect(p.x + 1, p.y + 25, 9, 13);
-    ctx.fillRect(p.x + 25, p.y + 25, 9, 13);
-    ctx.fillStyle = '#f3c96b';
-    ctx.fillRect(p.x + 12, p.y + 22, 10, 5);
-  }
-  if (p.lv >= 11) {
-    ctx.fillStyle = '#55d9ef';
-    ctx.fillRect(p.x + 2, p.y + 24, 8, 15);
-    ctx.fillRect(p.x + 25, p.y + 24, 8, 15);
-    ctx.save();
-    ctx.globalAlpha = 0.25;
-    ctx.fillStyle = '#58eaff';
-    ctx.beginPath();
-    ctx.arc(p.x + 18, p.y + 29, 44, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-  if (p.lv >= 16) {
-    ctx.fillStyle = '#9b72db';
-    ctx.fillRect(p.x + 1, p.y + 23, 10, 17);
-    ctx.fillRect(p.x + 24, p.y + 23, 10, 17);
-    ctx.save();
-    ctx.globalAlpha = 0.35;
-    ctx.strokeStyle = '#d8a5ff';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(p.x + 18, p.y + 30, 52, 0, Math.PI * 2);
-    ctx.stroke();
     ctx.restore();
   }
 
-  // Active Maple Blessing / Syrup / Fever aura
-  if (p.blessingTimer > 0 || p.feverTimer > 0 || p.syrupTimer > 0) {
-    ctx.save();
-    const auraColor = p.feverTimer > 0 ? '#ff9f43' : '#ffe36e';
-    ctx.globalAlpha = 0.28 + Math.sin(simTime * 7) * 0.1;
-    ctx.strokeStyle = auraColor;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.ellipse(p.x + p.w / 2, p.y + p.h - 4, 24, 8, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    for (let i = 0; i < 3; i++) {
-      const a = simTime * 4 + i * ((Math.PI * 2) / 3);
-      const ox = p.x + p.w / 2 + Math.cos(a) * 24;
-      const oy = p.y + p.h * 0.55 + Math.sin(a * 1.4) * 14;
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = auraColor;
-      ctx.beginPath();
-      ctx.arc(ox, oy, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
+  // Subtle active buff aura shimmer while Maple Blessing / Fever / Syrup is active
+  if ((p.blessingTimer > 0 || p.feverTimer > 0 || p.syrupTimer > 0) && skill2Timer <= 0) {
+    drawVfxSprite(
+      ctx,
+      spriteSurfaces.vfx_maple_blessing,
+      cx,
+      bottomY + 4,
+      84,
+      106,
+      1,
+      0.28 + Math.sin(simTime * 5) * 0.08,
+      0,
+      true
+    );
   }
 
   // Exclusive GM/Dev Aura
   if (rc.localIsGm) {
     ctx.save();
-    ctx.globalAlpha = 0.42 + Math.sin(simTime * 5) * 0.12;
+    ctx.globalAlpha = 0.45 + Math.sin(simTime * 5) * 0.12;
     ctx.strokeStyle = '#ffd659';
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(p.x + p.w / 2, p.y + p.h - 2, 26, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, bottomY - 2, 27, 8.5, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
 
-  // Dash afterimage trail
-  if (p.dashTimer > 0) {
-    ctx.save();
-    ctx.globalAlpha = 0.35;
-    ctx.fillStyle = '#6fe8ff';
-    rrect(ctx, p.x - p.face * 22, p.y + 4, p.w, p.h - 4, 8);
-    ctx.fill();
-    ctx.globalAlpha = 0.2;
-    rrect(ctx, p.x - p.face * 42, p.y + 6, p.w, p.h - 6, 8);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Job Ultimate Skill [3] VFX
-  if (rc.skill3Timer > 0) {
-    const prog = 1 - rc.skill3Timer / 0.55;
-    const center = p.x + p.w / 2;
-    const midY = p.y + p.h / 2;
-    ctx.save();
-    if (p.job === 'mage') {
-      ctx.globalAlpha = Math.max(0, 0.85 - prog * 0.6);
-      ctx.fillStyle = '#ff6a33';
-      ctx.beginPath();
-      ctx.arc(center + p.face * 70, midY - 24 + prog * 36, 38 + prog * 28, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#ffe580';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-    } else if (p.job === 'ranger') {
-      ctx.globalAlpha = Math.max(0, 0.9 - prog * 0.5);
-      ctx.strokeStyle = '#67f2ff';
-      ctx.lineWidth = 3;
-      for (let i = 0; i < 6; i++) {
-        const ax = center + p.face * (35 + i * 26);
-        const ay = p.y - 45 + prog * 70 + (i % 2) * 14;
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(ax + p.face * 10, ay + 24);
-        ctx.stroke();
-      }
-    } else {
-      ctx.globalAlpha = Math.max(0, 0.88 - prog * 0.55);
-      ctx.strokeStyle = p.job === 'warrior' ? '#ff7b3b' : '#ffe270';
-      ctx.lineWidth = 7;
-      ctx.beginPath();
-      ctx.ellipse(center + p.face * 34, p.y + p.h - 6, 40 + prog * 86, 18 + prog * 12, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  // Sword slash arc & Maple Power Strike wave
-  if (rc.skill1Timer > 0) {
-    const progress = 1 - rc.skill1Timer / 0.36;
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, 0.92 - progress * 0.45);
-    const sx = p.x + p.w / 2 + p.face * (26 + progress * 72);
-    const sy = p.y + 28;
-    ctx.strokeStyle = '#ffb536';
-    ctx.lineWidth = 12;
-    ctx.beginPath();
-    ctx.arc(sx, sy, 44, p.face > 0 ? -1.25 : 1.9, p.face > 0 ? 1.25 : 4.38);
-    ctx.stroke();
-    ctx.strokeStyle = '#fff5b8';
-    ctx.lineWidth = 4;
-    ctx.stroke();
-    ctx.restore();
-  } else if (attackTimer > 0) {
-    ctx.save();
-    ctx.globalAlpha = 0.85;
-    ctx.strokeStyle = '#9cf4ff';
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.arc(
-      p.x + (p.face > 0 ? 48 : -14),
-      p.y + 28,
-      36,
-      p.face > 0 ? -1.15 : 2.0,
-      p.face > 0 ? 1.15 : 4.25
-    );
-    ctx.stroke();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.restore();
-  }
+  // Dynamic 2D graphic combat & skill VFX
+  drawCombatVfx(
+    ctx,
+    p.x,
+    p.y,
+    p.w,
+    p.h,
+    p.face,
+    p.job,
+    simTime,
+    attackTimer,
+    skill1Timer,
+    skill2Timer,
+    skill3Timer,
+    spriteSurfaces
+  );
 
   ctx.restore();
 }
+
+const PET_SPRITE_KEYS: Record<string, string> = {
+  slime_pet: 'pet_slime',
+  shroom_pet: 'pet_shroom',
+  wolf_pet: 'pet_wolf',
+  dragon_pet: 'pet_dragon',
+};
 
 function drawPetCompanion(
   ctx: CanvasRenderingContext2D,
@@ -1941,97 +2458,43 @@ function drawPetCompanion(
   x: number,
   y: number,
   face: 1 | -1,
-  simTime: number
+  simTime: number,
+  spriteSurfaces: Record<string, HTMLImageElement | null>
 ): void {
   if (!petId || !PET_DEFS[petId]) return;
   const def = PET_DEFS[petId];
-  const bob = Math.sin(simTime * 5.2 + x * 0.03) * 3.5;
+  const hop = Math.abs(Math.sin(simTime * 5.6 + x * 0.03));
+  const bob = petId === 'dragon_pet' ? Math.sin(simTime * 6.5) * 4.5 : -hop * 5;
   const px = x;
   const py = y + bob;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
   ctx.beginPath();
-  ctx.ellipse(px, y + 12, 10, 3.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(px, y + 13, 12 * (1 - hop * 0.14), 3.6, 0, 0, Math.PI * 2);
   ctx.fill();
 
+  const spriteKey = PET_SPRITE_KEYS[petId];
+  const petSprite = spriteKey ? spriteSurfaces[spriteKey] : null;
+  if (isImgReady(petSprite)) {
+    const size = petId === 'dragon_pet' ? 44 : petId === 'wolf_pet' ? 40 : 36;
+    const tilt = Math.sin(simTime * 6.2) * 0.04;
+    ctx.translate(px, py + 12);
+    ctx.scale(face, 1);
+    ctx.rotate(tilt);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(petSprite, -size / 2, -size, size, size);
+    ctx.restore();
+    return;
+  }
+
+  // Fallback only while image decodes
   ctx.translate(px, py);
   ctx.scale(face, 1);
-
-  if (petId === 'dragon_pet') {
-    // Golden Maple Baby Dragon with flapping mini wings
-    const wing = Math.sin(simTime * 12) * 5;
-    ctx.fillStyle = '#e07a24';
-    ctx.beginPath();
-    ctx.moveTo(-4, -2);
-    ctx.lineTo(-14, -12 + wing);
-    ctx.lineTo(-10, 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = def.colorPrimary;
-    ctx.strokeStyle = '#361c08';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(0, 2, 10, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = def.colorAccent;
-    ctx.beginPath();
-    ctx.arc(5, -4, 6.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#181020';
-    ctx.fillRect(6, -6, 2.2, 2.5);
-  } else if (petId === 'wolf_pet') {
-    ctx.fillStyle = def.colorPrimary;
-    ctx.strokeStyle = '#142a3d';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(0, 3, 10, 7, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(5, -3, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = def.colorAccent;
-    ctx.fillRect(2, -10, 3, 4);
-    ctx.fillStyle = '#142030';
-    ctx.fillRect(6, -5, 2, 2.4);
-  } else if (petId === 'shroom_pet') {
-    ctx.fillStyle = def.colorAccent;
-    ctx.strokeStyle = '#361f14';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.ellipse(0, 4, 7, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = def.colorPrimary;
-    ctx.beginPath();
-    ctx.arc(0, 0, 10, Math.PI, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#1c120d';
-    ctx.fillRect(1, 2, 2, 2.5);
-    ctx.fillRect(5, 2, 2, 2.5);
-  } else {
-    // Slime pet
-    ctx.fillStyle = def.colorPrimary;
-    ctx.strokeStyle = '#14314a';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, 3, 9.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = def.colorAccent;
-    ctx.beginPath();
-    ctx.arc(-3, -1, 3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#102233';
-    ctx.fillRect(1, 1, 2, 2.5);
-    ctx.fillRect(5, 1, 2, 2.5);
-  }
+  ctx.fillStyle = def.colorPrimary;
+  ctx.beginPath();
+  ctx.arc(0, 3, 9.5, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
@@ -2125,7 +2588,7 @@ function drawSpeechBubble(ctx: CanvasRenderingContext2D, cx: number, topY: numbe
 }
 
 function drawRemotePlayers(rc: RenderContext): void {
-  const { ctx, remotePlayers, heroSurface, simTime, map, showHudHints } = rc;
+  const { ctx, remotePlayers, heroSurface, spriteSurfaces, simTime, map, showHudHints } = rc;
   const w = 34;
   const h = 54;
 
@@ -2133,21 +2596,35 @@ function drawRemotePlayers(rc: RenderContext): void {
     if (rp.mapId !== map.id) continue;
 
     ctx.save();
+    const cx = rp.x + w / 2;
+    const bottomY = rp.y + h;
+
     // Ground shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(rp.x + w / 2, rp.y + h - 1, 15, 4.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, bottomY - 1, 16, 4.4, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    let frame = 0;
-    if (rp.attackTimer > 0) frame = 7;
-    else if (!rp.onGround && !rp.onLadder) frame = 4;
-    else if (Math.abs(rp.vx) > 0.5 || rp.onLadder) frame = (Math.floor(rp.walkDist / 26) % 2) + 2;
-    else frame = Math.floor(simTime * 2) % 2;
+    const pose = selectHeroAnimPose({
+      onGround: rp.onGround,
+      onLadder: rp.onLadder,
+      vx: rp.vx,
+      vy: rp.vy,
+      walkDist: rp.walkDist,
+      attackTimer: rp.attackTimer,
+      skill1Timer: rp.skill1Timer,
+      skill3Timer: 0,
+      dashTimer: 0,
+      simTime,
+    });
 
-    if (heroSurface) {
-      const sx = (frame % 4) * 96;
-      const sy = Math.floor(frame / 4) * 128;
+    const rpSheet = spriteSurfaces[getJobSpriteKey(rp.job)] || spriteSurfaces.hero_beginner;
+    if (isImgReady(rpSheet)) {
+      drawHeroSpriteFrame(ctx, rpSheet, pose, cx, bottomY, rp.face, 1, 1);
+    } else if (heroSurface) {
+      const fallbackFrame = pose.frameIndex % 8;
+      const sx = (fallbackFrame % 4) * 96;
+      const sy = Math.floor(fallbackFrame / 4) * 128;
       ctx.save();
       if (rp.face < 0) {
         ctx.translate(2 * rp.x + 38, 0);
@@ -2155,83 +2632,30 @@ function drawRemotePlayers(rc: RenderContext): void {
       }
       ctx.drawImage(heroSurface, sx, sy, 96, 128, rp.x - 29, rp.y - 52, 96, 128);
       ctx.restore();
-    } else {
-      ctx.fillStyle = '#e8b98c';
-      ctx.fillRect(rp.x + 7, rp.y + 2, 21, 20);
-      ctx.fillStyle = '#68452e';
-      ctx.fillRect(rp.x + 5, rp.y, 25, 9);
-      ctx.fillStyle = '#3c7a89';
-      ctx.fillRect(rp.x + 6, rp.y + 21, 23, 24);
-      ctx.fillStyle = '#493d63';
-      ctx.fillRect(rp.x + 5, rp.y + 43, 10, 12);
-      ctx.fillRect(rp.x + 20, rp.y + 43, 10, 12);
-    }
-
-    if (rp.lv >= 6) {
-      ctx.fillStyle = '#9eb8d7';
-      ctx.fillRect(rp.x + 1, rp.y + 25, 9, 13);
-      ctx.fillRect(rp.x + 25, rp.y + 25, 9, 13);
-    }
-    if (rp.lv >= 11) {
-      ctx.fillStyle = '#55d9ef';
-      ctx.fillRect(rp.x + 2, rp.y + 24, 8, 15);
-      ctx.fillRect(rp.x + 25, rp.y + 24, 8, 15);
-    }
-    if (rp.lv >= 16) {
-      ctx.fillStyle = '#9b72db';
-      ctx.fillRect(rp.x + 1, rp.y + 23, 10, 17);
-      ctx.fillRect(rp.x + 24, rp.y + 23, 10, 17);
     }
 
     if (rp.blessingActive || rp.feverActive || rp.isGm) {
       ctx.save();
-      ctx.globalAlpha = rp.isGm ? 0.38 : 0.25;
+      ctx.globalAlpha = rp.isGm ? 0.38 : 0.26;
       ctx.strokeStyle = rp.isGm ? '#ffd659' : rp.feverActive ? '#ff9f43' : '#ffe36e';
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.ellipse(rp.x + w / 2, rp.y + h - 4, rp.isGm ? 25 : 22, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, bottomY - 3, rp.isGm ? 25 : 22, 7, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    if (rp.skill1Timer > 0) {
-      const progress = 1 - rp.skill1Timer / 0.36;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, 0.85 - progress * 0.45);
-      const sx = rp.x + w / 2 + rp.face * (26 + progress * 72);
-      const sy = rp.y + 28;
-      ctx.strokeStyle = '#ffb536';
-      ctx.lineWidth = 10;
-      ctx.beginPath();
-      ctx.arc(sx, sy, 42, rp.face > 0 ? -1.25 : 1.9, rp.face > 0 ? 1.25 : 4.38);
-      ctx.stroke();
-      ctx.restore();
-    } else if (rp.attackTimer > 0) {
-      ctx.save();
-      ctx.globalAlpha = 0.78;
-      ctx.strokeStyle = '#9cf4ff';
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.arc(
-        rp.x + (rp.face > 0 ? 48 : -14),
-        rp.y + 28,
-        34,
-        rp.face > 0 ? -1.15 : 2.0,
-        rp.face > 0 ? 1.15 : 4.25
-      );
-      ctx.stroke();
-      ctx.restore();
-    }
+    drawCombatVfx(ctx, rp.x, rp.y, w, h, rp.face, rp.job, simTime, rp.attackTimer, rp.skill1Timer, 0, 0, spriteSurfaces);
 
     if (rp.equippedPet) {
-      drawPetCompanion(ctx, rp.equippedPet, rp.x + w / 2 - rp.face * 28, rp.y + h - 18, rp.face, simTime);
+      drawPetCompanion(ctx, rp.equippedPet, cx - rp.face * 30, bottomY - 18, rp.face, simTime, spriteSurfaces);
     }
 
     if (showHudHints) {
       drawPlayerNameTag(
         ctx,
-        rp.x + w / 2,
-        rp.y + h,
+        cx,
+        bottomY,
         rp.lv,
         rp.name,
         rp.isGmail,
@@ -2240,7 +2664,7 @@ function drawRemotePlayers(rc: RenderContext): void {
         rp.activeTitle ?? null
       );
       if (rp.chatText && rp.chatTimer > 0) {
-        drawSpeechBubble(ctx, rp.x + w / 2, rp.y, rp.chatText);
+        drawSpeechBubble(ctx, cx, rp.y, rp.chatText);
       }
     }
 
@@ -2249,7 +2673,7 @@ function drawRemotePlayers(rc: RenderContext): void {
 }
 
 export function renderFrame(rc: RenderContext): void {
-  const { ctx, viewW, viewH, map, cam, shakeX, shakeY, player } = rc;
+  const { ctx, viewW, viewH, map, cam, shakeX, shakeY, player, spriteSurfaces } = rc;
   const yOff = getViewportYOffset(viewH);
 
   drawBackground(rc);
@@ -2262,12 +2686,12 @@ export function renderFrame(rc: RenderContext): void {
   }
   drawGroundAndPlatforms(ctx, map, rc.simTime);
   drawPortals(ctx, map.portals, player.lv, rc.nearPortal, rc.simTime, rc.showHudHints);
-  drawNpcs(ctx, map.npcs, rc.nearNpc, rc.questReady, rc.simTime, rc.showHudHints);
+  drawNpcs(ctx, map.npcs, rc.nearNpc, rc.questReady, rc.simTime, rc.showHudHints, spriteSurfaces);
   drawDrops(ctx, rc.drops, rc.simTime);
-  drawEnemies(ctx, rc.enemies, rc.simTime, rc.monsterSurfaces);
+  drawEnemies(ctx, rc.enemies, rc.simTime, rc.monsterSurfaces, spriteSurfaces);
   drawRemotePlayers(rc);
   if (player.equippedPet && rc.petPos) {
-    drawPetCompanion(ctx, player.equippedPet, rc.petPos.x, rc.petPos.y, player.face, rc.simTime);
+    drawPetCompanion(ctx, player.equippedPet, rc.petPos.x, rc.petPos.y, player.face, rc.simTime, spriteSurfaces);
   }
   drawPlayer(rc);
   if (rc.showHudHints) {
@@ -2287,13 +2711,21 @@ export function renderFrame(rc: RenderContext): void {
     }
   }
 
-  // World particles & damage numbers
+  // World particles & crisp combat sparks
   for (const pt of rc.particles) {
     if (!pt.active) continue;
     ctx.save();
     ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
     ctx.fillStyle = pt.color;
-    ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+    if (pt.size >= 4.5) {
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate(pt.life * 6);
+      ctx.fillRect(-pt.size / 2, -pt.size / 2, pt.size, pt.size);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-pt.size * 0.22, -pt.size * 0.22, pt.size * 0.44, pt.size * 0.44);
+    } else {
+      ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+    }
     ctx.restore();
   }
   for (const ft of rc.floatingTexts) {

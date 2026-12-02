@@ -1,3 +1,4 @@
+import { getJobVfxPalette } from './animation';
 import { sound } from './audio';
 import { getItemSvg } from './icons';
 import { CANVAS_H, CANVAS_W, MAPS, MAP_ORDER, MONSTER_BESTIARY, QUESTS } from './maps';
@@ -351,6 +352,7 @@ function savePlayer(): void {
 let heroSurface: HTMLCanvasElement | null = null;
 const mapArtSurfaces: (HTMLCanvasElement | null)[] = [];
 const monsterSurfaces: Record<string, HTMLImageElement | null> = {};
+const spriteSurfaces: Record<string, HTMLImageElement | null> = {};
 
 const MONSTER_ASSET_PATHS: Record<string, string> = {
   normal_crystal_slime: '/assets/monsters/normal_crystal_slime.png',
@@ -362,10 +364,51 @@ const MONSTER_ASSET_PATHS: Record<string, string> = {
   worldboss_abyss_sovereign: '/assets/monsters/worldboss_abyss_sovereign.png',
 };
 
+const SPRITE_ASSET_PATHS: Record<string, string> = {
+  hero_beginner: '/assets/sprites/hero_beginner.png',
+  hero_warrior: '/assets/sprites/hero_warrior.png',
+  hero_ranger: '/assets/sprites/hero_ranger.png',
+  hero_mage: '/assets/sprites/hero_mage.png',
+  npc_elder: '/assets/sprites/npc_elder.png',
+  npc_lily: '/assets/sprites/npc_lily.png',
+  npc_kai: '/assets/sprites/npc_kai.png',
+  npc_bronz: '/assets/sprites/npc_bronz.png',
+  pet_slime: '/assets/sprites/pet_slime.png',
+  pet_shroom: '/assets/sprites/pet_shroom.png',
+  pet_wolf: '/assets/sprites/pet_wolf.png',
+  pet_dragon: '/assets/sprites/pet_dragon.png',
+  vfx_slash_azure: '/assets/vfx/slash_azure.png',
+  vfx_skill1_maple: '/assets/vfx/skill1_maple.png',
+  vfx_arrow_wind: '/assets/vfx/arrow_wind.png',
+  vfx_orb_arcane: '/assets/vfx/orb_arcane.png',
+  vfx_warrior_cleave: '/assets/vfx/warrior_cleave.png',
+  vfx_warrior_magma: '/assets/vfx/warrior_magma.png',
+  vfx_warrior_ring: '/assets/vfx/warrior_ring.png',
+  vfx_warrior_dragon: '/assets/vfx/warrior_dragon.png',
+  vfx_mage_meteor: '/assets/vfx/mage_meteor.png',
+  vfx_mage_explosion: '/assets/vfx/mage_explosion.png',
+  vfx_mage_circle: '/assets/vfx/mage_circle.png',
+  vfx_mage_crystals: '/assets/vfx/mage_crystals.png',
+  vfx_ranger_volley: '/assets/vfx/ranger_volley.png',
+  vfx_ranger_gale_arrow: '/assets/vfx/ranger_gale_arrow.png',
+  vfx_ranger_impact: '/assets/vfx/ranger_impact.png',
+  vfx_ranger_flash: '/assets/vfx/ranger_flash.png',
+  vfx_maple_blessing: '/assets/vfx/maple_blessing.png',
+  vfx_crit_flash: '/assets/vfx/crit_flash.png',
+  vfx_dash_streak: '/assets/vfx/dash_streak.png',
+  vfx_buff_halo: '/assets/vfx/buff_halo.png',
+};
+
 Object.entries(MONSTER_ASSET_PATHS).forEach(([key, src]) => {
   const img = new Image();
   img.src = src;
   monsterSurfaces[key] = img;
+});
+
+Object.entries(SPRITE_ASSET_PATHS).forEach(([key, src]) => {
+  const img = new Image();
+  img.src = src;
+  spriteSurfaces[key] = img;
 });
 
 if (window.__PQ_ASSETS__) {
@@ -437,7 +480,8 @@ function spawnParticles(
   count: number,
   color: string,
   speed = 130,
-  gravity = 320
+  gravity = 320,
+  maxSize = 7
 ): void {
   for (let i = 0; i < count; i++) {
     const pt = particles[particleCursor];
@@ -449,13 +493,16 @@ function spawnParticles(
     pt.y = y + (Math.random() - 0.5) * 12;
     pt.vx = Math.cos(ang) * spd + (Math.random() - 0.5) * 60;
     pt.vy = Math.sin(ang) * spd - 40;
-    pt.size = 3 + Math.random() * 4;
+    const minSize = Math.min(3, maxSize);
+    pt.size = minSize + Math.random() * Math.max(0.5, maxSize - minSize);
     pt.color = color;
     pt.maxLife = 0.35 + Math.random() * 0.35;
     pt.life = pt.maxLife;
     pt.gravity = gravity;
   }
 }
+
+let lastFootstepBucket = -1;
 
 function addFloatingText(x: number, y: number, text: string, color: string, scale = 1): void {
   floatingTexts.push({
@@ -500,6 +547,7 @@ let trauma = 0;
 let attackTimer = 0;
 let attackCooldown = 0;
 let skill1Timer = 0;
+let skill2Timer = 0;
 let skill3Timer = 0;
 let petPos: { x: number; y: number } | null = null;
 let arenaWave = 1;
@@ -2987,6 +3035,11 @@ function triggerAttack(): void {
   attackCooldown = player.job === 'ranger' ? 0.23 : 0.28;
   sound.slash();
   net.sendState(buildLocalWireState(), true, getNetMeta());
+  const pal = getJobVfxPalette(player.job);
+  const fxX = player.x + player.w / 2 + player.face * 30;
+  const fxY = player.y + 24;
+  spawnParticles(fxX, fxY, 5, pal.slashOuter, 125, 90);
+  spawnParticles(fxX, fxY, 3, pal.slashCore, 150, 70);
   const reach = player.job === 'ranger' ? 148 : 108;
   performHitSweep(reach, 1.0, false);
 }
@@ -3008,7 +3061,9 @@ function triggerSkill1(): void {
   attackCooldown = 0.28;
   sound.levelUp();
   net.sendState(buildLocalWireState(), true, getNetMeta());
-  spawnParticles(player.x + player.w / 2 + player.face * 36, player.y + 26, 14, '#ffc64f', 160, 120);
+  const pal = getJobVfxPalette(player.job);
+  spawnParticles(player.x + player.w / 2 + player.face * 36, player.y + 26, 12, pal.skill1Outer, 165, 110);
+  spawnParticles(player.x + player.w / 2 + player.face * 44, player.y + 24, 6, pal.skill1Core, 190, 80);
   performHitSweep(170, info.dmgMult, true);
   syncHud(true);
 }
@@ -3027,6 +3082,7 @@ function triggerSkill2(): void {
   player.mp -= info.mpCost;
   player.skill2Cooldown = info.cooldown;
   player.blessingTimer = info.duration;
+  skill2Timer = 0.75;
   sound.levelUp();
   net.sendState(buildLocalWireState(), true, getNetMeta());
   spawnParticles(player.x + player.w / 2, player.y + 24, 18, '#ffe270', 140, 80);
@@ -3048,13 +3104,15 @@ function triggerSkill3(): void {
   }
   player.mp -= info.mpCost;
   player.skill3Cooldown = info.cooldown;
-  skill3Timer = 0.55;
+  skill3Timer = 0.72;
   attackCooldown = 0.34;
   sound.ultimate();
   net.sendState(buildLocalWireState(), true, getNetMeta());
-  const fxColor = JOB_DEFS[player.job]?.accentColor || '#c77dff';
-  spawnParticles(player.x + player.w / 2, player.y + 22, 24, fxColor, 200, 140);
-  addFloatingText(player.x + player.w / 2, player.y - 20, `${info.label.toUpperCase()}!`, fxColor, 1.25);
+  const pal = getJobVfxPalette(player.job);
+  const fxColor = JOB_DEFS[player.job]?.accentColor || pal.ultPrimary;
+  spawnParticles(player.x + player.w / 2, player.y + 22, 18, pal.ultPrimary, 210, 120);
+  spawnParticles(player.x + player.w / 2 + player.face * 36, player.y + 20, 12, pal.ultSecondary, 230, 100);
+  addFloatingText(player.x + player.w / 2, player.y - 38, `${info.label.toUpperCase()}!`, fxColor, 1.25);
   performHitSweep(220, info.dmgMult, true, {
     isUltimate: true,
     omnidirectional: player.job === 'mage' || player.job === 'beginner',
@@ -3291,6 +3349,7 @@ function updateSimulation(dtSec: number): void {
   if (attackTimer > 0) attackTimer = Math.max(0, attackTimer - dtSec);
   if (attackCooldown > 0) attackCooldown = Math.max(0, attackCooldown - dtSec);
   if (skill1Timer > 0) skill1Timer = Math.max(0, skill1Timer - dtSec);
+  if (skill2Timer > 0) skill2Timer = Math.max(0, skill2Timer - dtSec);
   if (skill3Timer > 0) skill3Timer = Math.max(0, skill3Timer - dtSec);
   if (player.skill1Cooldown > 0) player.skill1Cooldown = Math.max(0, player.skill1Cooldown - dtSec);
   if (player.skill2Cooldown > 0) player.skill2Cooldown = Math.max(0, player.skill2Cooldown - dtSec);
@@ -3381,6 +3440,21 @@ function updateSimulation(dtSec: number): void {
     player.x = Math.max(12, Math.min(map.width - player.w - 12, player.x + player.vx * dtSec));
     if (player.onGround) {
       player.walkDist += Math.abs(player.vx) * dtSec;
+      if (Math.abs(player.vx) > 80) {
+        const stepBucket = Math.floor(player.walkDist / 44);
+        if (stepBucket !== lastFootstepBucket) {
+          lastFootstepBucket = stepBucket;
+          spawnParticles(
+            player.x + player.w / 2 - player.face * 8,
+            player.y + player.h - 2,
+            2,
+            '#d9cbb8',
+            38,
+            130,
+            3.6
+          );
+        }
+      }
     }
 
     if (player.jumpBufferTimer > 0 && (player.onGround || player.coyoteTimer > 0)) {
@@ -3640,6 +3714,7 @@ function loop(now: number): void {
     heroSurface,
     mapArtSurfaces,
     monsterSurfaces,
+    spriteSurfaces,
     player,
     remotePlayers: Array.from(net.remotePlayers.values()),
     localPlayerName: getCurrentPlayerName(),
@@ -3653,6 +3728,7 @@ function loop(now: number): void {
     ambientParticles,
     attackTimer,
     skill1Timer,
+    skill2Timer,
     skill3Timer,
     petPos,
     effectiveMaxHp: stats.maxHp,
