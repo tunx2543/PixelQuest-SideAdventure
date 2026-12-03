@@ -284,7 +284,7 @@ export function buildSanitizedCloudSave(
   p: PlayerState
 ): SanitizedCloudSave {
   const cleanInventory: InventoryEntry[] = (p.inventory || [])
-    .filter((entry) => entry && typeof entry.itemId === 'string' && entry.itemId.length > 0 && entry.qty >= 1)
+    .filter((entry) => entry && typeof entry.itemId === 'string' && entry.itemId.length > 0 && typeof entry.qty === 'number' && Number.isFinite(entry.qty) && entry.qty >= 1)
     .slice(0, MAX_INVENTORY_ENTRIES)
     .map((entry) => ({
       itemId: entry.itemId.slice(0, 40),
@@ -361,15 +361,15 @@ export function buildSanitizedCloudSave(
     questProgress: Math.round(clampNumber(p.questProgress, 0, 1000, 0)),
     inventory: cleanInventory,
     equipped: {
-      weapon: p.equipped.weapon ? p.equipped.weapon.slice(0, 40) : null,
-      armor: p.equipped.armor ? p.equipped.armor.slice(0, 40) : null,
-      badge: p.equipped.badge ? p.equipped.badge.slice(0, 40) : null,
-      ring: p.equipped.ring ? p.equipped.ring.slice(0, 40) : null,
+      weapon: typeof p.equipped?.weapon === 'string' && p.equipped.weapon ? p.equipped.weapon.slice(0, 40) : null,
+      armor: typeof p.equipped?.armor === 'string' && p.equipped.armor ? p.equipped.armor.slice(0, 40) : null,
+      badge: typeof p.equipped?.badge === 'string' && p.equipped.badge ? p.equipped.badge.slice(0, 40) : null,
+      ring: typeof p.equipped?.ring === 'string' && p.equipped.ring ? p.equipped.ring.slice(0, 40) : null,
     },
     starLevels: cleanStars,
-    equippedPet: p.equippedPet ? p.equippedPet.slice(0, 40) : null,
+    equippedPet: typeof p.equippedPet === 'string' && p.equippedPet ? p.equippedPet.slice(0, 40) : null,
     pets: cleanPets,
-    activeTitle: p.activeTitle ? p.activeTitle.slice(0, 40) : null,
+    activeTitle: typeof p.activeTitle === 'string' && p.activeTitle ? p.activeTitle.slice(0, 40) : null,
     unlockedTitles: cleanTitles,
     claimedAchievements: cleanAchievements,
     dailyUnlockedDay: Math.round(clampNumber(p.dailyUnlockedDay, 1, 7, 1)),

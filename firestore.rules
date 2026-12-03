@@ -41,15 +41,10 @@ service cloud.firestore {
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
-        && data.uid is string
         && isValidId(data.uid)
         && data.uid == request.auth.uid
-        && data.displayName is string
-        && data.displayName.size() >= 1
-        && data.displayName.size() <= 40
-        && data.email is string
-        && data.email.size() >= 3
-        && data.email.size() <= 120
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
         && data.email == request.auth.token.email
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
         && data.createdAt is timestamp
@@ -58,7 +53,7 @@ service cloud.firestore {
 
     function isValidEquippedMap(eq) {
       return eq is map
-        && eq.keys().hasAll(['weapon', 'armor', 'badge', 'ring'])
+        && eq.keys().size() == 4
         && eq.keys().hasOnly(['weapon', 'armor', 'badge', 'ring'])
         && (eq.weapon == null || (eq.weapon is string && eq.weapon.size() <= 40))
         && (eq.armor == null || (eq.armor is string && eq.armor.size() <= 40))
@@ -68,7 +63,7 @@ service cloud.firestore {
 
     function isValidStatsMap(st) {
       return st is map
-        && st.keys().hasAll(['str', 'dex', 'vit', 'luk'])
+        && st.keys().size() == 4
         && st.keys().hasOnly(['str', 'dex', 'vit', 'luk'])
         && st.str is int && st.str >= 0 && st.str <= 2000
         && st.dex is int && st.dex >= 0 && st.dex <= 2000
@@ -78,7 +73,7 @@ service cloud.firestore {
 
     function isValidSkillLevelsMap(sk) {
       return sk is map
-        && sk.keys().hasAll(['slash', 'blessing', 'ultimate', 'mastery'])
+        && sk.keys().size() == 4
         && sk.keys().hasOnly(['slash', 'blessing', 'ultimate', 'mastery'])
         && sk.slash is int && sk.slash >= 0 && sk.slash <= 10
         && sk.blessing is int && sk.blessing >= 0 && sk.blessing <= 10
@@ -86,104 +81,72 @@ service cloud.firestore {
         && sk.mastery is int && sk.mastery >= 0 && sk.mastery <= 10;
     }
 
-    function isValidSaveCore(data) {
-      return data.uid is string
-        && isValidId(data.uid)
-        && data.uid == request.auth.uid
-        && data.displayName is string
-        && data.displayName.size() >= 1
-        && data.displayName.size() <= 40
-        && data.mapId is string
-        && data.mapId.size() <= 24
+    function isValidInventoryItem(item) {
+      return item is map
+        && item.keys().size() == 2
+        && item.keys().hasOnly(['itemId', 'qty'])
+        && item.itemId is string && item.itemId.size() >= 1 && item.itemId.size() <= 40
+        && item.qty is int && item.qty >= 1;
+    }
+
+    function isValidPetItem(pet) {
+      return pet is map
+        && pet.keys().size() == 3
+        && pet.keys().hasOnly(['id', 'lv', 'xp'])
+        && pet.id is string && pet.id.size() >= 1 && pet.id.size() <= 40
+        && pet.lv is int && pet.lv >= 1 && pet.lv <= 10
+        && pet.xp is int && pet.xp >= 0 && pet.xp <= 5000;
+    }
+
+    function isValidSaveScalars(data) {
+      return data.uid is string && data.uid.size() <= 128 && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.mapId is string && data.mapId.size() <= 24
         && data.mapId in ['town', 'greenfield', 'ember', 'frostpeak', 'citadel']
-        && (data.x is int || data.x is float) && data.x >= 0 && data.x <= 5000
-        && (data.y is int || data.y is float) && data.y >= -200 && data.y <= 1200
-        && (data.hp is int || data.hp is float) && data.hp >= 0 && data.hp <= 100000
-        && (data.maxHp is int || data.maxHp is float) && data.maxHp >= 1 && data.maxHp <= 100000
-        && (data.mp is int || data.mp is float) && data.mp >= 0 && data.mp <= 100000
-        && (data.maxMp is int || data.maxMp is float) && data.maxMp >= 1 && data.maxMp <= 100000;
-    }
-
-    function isValidSaveProgression(data) {
-      return data.lv is int && data.lv >= 1 && data.lv <= 999
-        && (data.xp is int || data.xp is float) && data.xp >= 0 && data.xp <= 10000000
-        && (data.coin is int || data.coin is float) && data.coin >= 0 && data.coin <= 100000000
-        && (data.atk is int || data.atk is float) && data.atk >= 1 && data.atk <= 100000
-        && (data.def is int || data.def is float) && data.def >= 0 && data.def <= 100000
-        && data.job is string && data.job.size() <= 20 && data.job in ['beginner', 'warrior', 'ranger', 'mage']
-        && data.ap is int && data.ap >= 0 && data.ap <= 5000
-        && data.sp is int && data.sp >= 0 && data.sp <= 1000
-        && isValidStatsMap(data.stats)
-        && isValidSkillLevelsMap(data.skillLevels)
-        && data.potions is int && data.potions >= 0 && data.potions <= 9999
-        && data.kills is int && data.kills >= 0 && data.kills <= 10000000
-        && data.bossKills is int && data.bossKills >= 0 && data.bossKills <= 1000000
-        && data.etcCollected is int && data.etcCollected >= 0 && data.etcCollected <= 10000000
-        && data.craftsDone is int && data.craftsDone >= 0 && data.craftsDone <= 1000000
+        && data.x is number && data.x >= 0 && data.x <= 5000
+        && data.y is number && data.y >= -200 && data.y <= 1200
+        && data.hp is number && data.hp >= 0 && data.maxHp is number && data.maxHp >= 1
+        && data.mp is number && data.mp >= 0 && data.maxMp is number && data.maxMp >= 1
+        && data.lv is int && data.lv >= 1 && data.lv <= 999
+        && data.xp is number && data.xp >= 0
+        && data.coin is number && data.coin >= 0 && data.coin <= 100000000
+        && data.atk is number && data.atk >= 1 && data.def is number && data.def >= 0
+        && data.job is string && data.job.size() <= 20
+        && data.job in ['beginner', 'warrior', 'ranger', 'mage']
+        && data.ap is int && data.ap >= 0 && data.sp is int && data.sp >= 0
+        && data.potions is int && data.potions >= 0
+        && data.kills is int && data.kills >= 0 && data.bossKills is int && data.bossKills >= 0
+        && data.etcCollected is int && data.etcCollected >= 0 && data.craftsDone is int && data.craftsDone >= 0
         && data.bestArenaWave is int && data.bestArenaWave >= 0 && data.bestArenaWave <= 10
-        && data.questIndex is int && data.questIndex >= 0 && data.questIndex <= 50
-        && data.questProgress is int && data.questProgress >= 0 && data.questProgress <= 1000;
-    }
-
-    function isValidSaveLoadout(data) {
-      return data.inventory is list
-        && data.inventory.size() <= 40
-        && (data.inventory.size() == 0 || (
-          data.inventory[0] is map
-          && data.inventory[0].keys().hasAll(['itemId', 'qty'])
-          && data.inventory[0].keys().hasOnly(['itemId', 'qty'])
-          && data.inventory[0].itemId is string
-          && data.inventory[0].itemId.size() <= 40
-          && data.inventory[0].qty is int
-          && data.inventory[0].qty >= 1
-        ))
-        && isValidEquippedMap(data.equipped)
-        && data.starLevels is map
-        && data.starLevels.size() <= 40
-        && (data.equippedPet == null || (data.equippedPet is string && data.equippedPet.size() <= 40))
-        && data.pets is list
-        && data.pets.size() <= 10
-        && (data.pets.size() == 0 || (
-          data.pets[0] is map
-          && data.pets[0].keys().hasAll(['id', 'lv', 'xp'])
-          && data.pets[0].keys().hasOnly(['id', 'lv', 'xp'])
-          && data.pets[0].id is string
-          && data.pets[0].id.size() <= 40
-          && data.pets[0].lv is int && data.pets[0].lv >= 1 && data.pets[0].lv <= 10
-          && data.pets[0].xp is int && data.pets[0].xp >= 0 && data.pets[0].xp <= 5000
-        ));
-    }
-
-    function isValidSaveCollections(data) {
-      return (data.activeTitle == null || (data.activeTitle is string && data.activeTitle.size() <= 40))
-        && data.unlockedTitles is list
-        && data.unlockedTitles.size() <= 20
-        && (data.unlockedTitles.size() == 0 || (data.unlockedTitles[0] is string && data.unlockedTitles[0].size() <= 40))
-        && data.claimedAchievements is list
-        && data.claimedAchievements.size() <= 30
-        && (data.claimedAchievements.size() == 0 || (data.claimedAchievements[0] is string && data.claimedAchievements[0].size() <= 40))
+        && data.questIndex is int && data.questIndex >= 0 && data.questProgress is int && data.questProgress >= 0
         && data.dailyUnlockedDay is int && data.dailyUnlockedDay >= 1 && data.dailyUnlockedDay <= 7
-        && data.dailyClaimedDays is list
-        && data.dailyClaimedDays.size() <= 7
+        && data.unseenBagCount is int && data.unseenBagCount >= 0
+        && data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+
+    function isValidSaveStructures(data) {
+      return isValidStatsMap(data.stats)
+        && isValidSkillLevelsMap(data.skillLevels)
+        && isValidEquippedMap(data.equipped)
+        && data.starLevels is map && data.starLevels.size() <= 40
+        && data.inventory is list && data.inventory.size() <= 40
+        && (data.inventory.size() == 0 || isValidInventoryItem(data.inventory[0]))
+        && (data.equippedPet == null || (data.equippedPet is string && data.equippedPet.size() <= 40))
+        && data.pets is list && data.pets.size() <= 10
+        && (data.pets.size() == 0 || isValidPetItem(data.pets[0]))
+        && (data.activeTitle == null || (data.activeTitle is string && data.activeTitle.size() <= 40))
+        && data.unlockedTitles is list && data.unlockedTitles.size() <= 20
+        && (data.unlockedTitles.size() == 0 || (data.unlockedTitles[0] is string && data.unlockedTitles[0].size() <= 40))
+        && data.claimedAchievements is list && data.claimedAchievements.size() <= 30
+        && (data.claimedAchievements.size() == 0 || (data.claimedAchievements[0] is string && data.claimedAchievements[0].size() <= 40))
+        && data.dailyClaimedDays is list && data.dailyClaimedDays.size() <= 7
         && (data.dailyClaimedDays.size() == 0 || data.dailyClaimedDays[0] is int)
-        && data.eventClaimedIds is list
-        && data.eventClaimedIds.size() <= 10
-        && (data.eventClaimedIds.size() == 0 || (data.eventClaimedIds[0] is string && data.eventClaimedIds[0].size() <= 40))
-        && data.unseenBagCount is int && data.unseenBagCount >= 0 && data.unseenBagCount <= 9999
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.eventClaimedIds is list && data.eventClaimedIds.size() <= 10
+        && (data.eventClaimedIds.size() == 0 || (data.eventClaimedIds[0] is string && data.eventClaimedIds[0].size() <= 40));
     }
 
     function isValidPlayerSave(data) {
-      return data.keys().hasAll([
-          'uid', 'displayName', 'mapId', 'x', 'y', 'hp', 'maxHp', 'mp', 'maxMp',
-          'lv', 'xp', 'coin', 'atk', 'def', 'job', 'ap', 'sp', 'stats', 'skillLevels',
-          'potions', 'kills', 'bossKills', 'etcCollected', 'craftsDone', 'bestArenaWave',
-          'questIndex', 'questProgress', 'inventory', 'equipped', 'starLevels',
-          'equippedPet', 'pets', 'activeTitle', 'unlockedTitles', 'claimedAchievements',
-          'dailyUnlockedDay', 'dailyClaimedDays', 'eventClaimedIds', 'unseenBagCount',
-          'createdAt', 'updatedAt'
-        ])
+      return data.keys().size() == 41
         && data.keys().hasOnly([
           'uid', 'displayName', 'mapId', 'x', 'y', 'hp', 'maxHp', 'mp', 'maxMp',
           'lv', 'xp', 'coin', 'atk', 'def', 'job', 'ap', 'sp', 'stats', 'skillLevels',
@@ -193,10 +156,8 @@ service cloud.firestore {
           'dailyUnlockedDay', 'dailyClaimedDays', 'eventClaimedIds', 'unseenBagCount',
           'createdAt', 'updatedAt'
         ])
-        && isValidSaveCore(data)
-        && isValidSaveProgression(data)
-        && isValidSaveLoadout(data)
-        && isValidSaveCollections(data);
+        && isValidSaveScalars(data)
+        && isValidSaveStructures(data);
     }
 
     function isValidLeaderboard(data) {

@@ -138,12 +138,17 @@ export async function getAuthIdToken(): Promise<string | null> {
   }
 }
 
+const saveWriteQueues = new Map<string, Promise<void>>();
+
 export async function upsertUserProfile(user: AuthUserSummary): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== user.uid || !auth.currentUser.emailVerified) return;
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
+  let op = OperationType.WRITE;
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
+      op = OperationType.CREATE;
       await setDoc(ref, {
         uid: user.uid,
         displayName: sanitizeDisplayName(user.displayName),
@@ -153,6 +158,7 @@ export async function upsertUserProfile(user: AuthUserSummary): Promise<void> {
         updatedAt: serverTimestamp(),
       });
     } else {
+      op = OperationType.UPDATE;
       await updateDoc(ref, {
         displayName: sanitizeDisplayName(user.displayName),
         photoURL: user.photoURL.slice(0, 500),
@@ -160,7 +166,7 @@ export async function upsertUserProfile(user: AuthUserSummary): Promise<void> {
       });
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, op, path);
   }
 }
 
@@ -181,29 +187,62 @@ export async function saveCloudPlayerSave(
   displayName: string,
   player: PlayerState
 ): Promise<void> {
-  if (!auth.currentUser || auth.currentUser.uid !== uid) return;
+  if (!auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) return;
   const path = `saves/${uid}`;
   const ref = doc(db, 'saves', uid);
   const payload = buildSanitizedCloudSave(uid, displayName, player);
 
+  const prev = saveWriteQueues.get(uid) ?? Promise.resolve();
+  const next = prev
+    .catch(() => undefined)
+    .then(async () => {
+      if (!auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) return;
+      let op = OperationType.WRITE;
+      try {
+        const snap = await getDoc(ref);
+        if (!snap.exists()) {
+          op = OperationType.CREATE;
+          try {
+            await setDoc(ref, {
+              ...payload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (createErr) {
+            const retrySnap = await getDoc(ref).catch(() => null);
+            if (retrySnap?.exists()) {
+              op = OperationType.UPDATE;
+              const { uid: _omitUid, ...mutableFields } = payload;
+              void _omitUid;
+              await updateDoc(ref, {
+                ...mutableFields,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              throw createErr;
+            }
+          }
+        } else {
+          op = OperationType.UPDATE;
+          const { uid: _omitUid, ...mutableFields } = payload;
+          void _omitUid;
+          await updateDoc(ref, {
+            ...mutableFields,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (error) {
+        handleFirestoreError(error, op, path);
+      }
+    });
+
+  saveWriteQueues.set(uid, next);
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        ...payload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      const { uid: _omitUid, ...mutableFields } = payload;
-      void _omitUid;
-      await updateDoc(ref, {
-        ...mutableFields,
-        updatedAt: serverTimestamp(),
-      });
+    await next;
+  } finally {
+    if (saveWriteQueues.get(uid) === next) {
+      saveWriteQueues.delete(uid);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 

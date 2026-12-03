@@ -280,8 +280,11 @@ function getCurrentPlayerName(): string {
   return currentAuthUser ? currentAuthUser.displayName : guestName;
 }
 
+let cloudSaveLoadedUid: string | null = null;
+
 function flushCloudSave(): void {
   if (!currentAuthUser || !currentAuthUser.emailVerified) return;
+  if (cloudSaveLoadedUid !== currentAuthUser.uid) return;
   const uid = currentAuthUser.uid;
   const displayName = currentAuthUser.displayName;
   void saveCloudPlayerSave(uid, displayName, player).catch((err) => {
@@ -339,7 +342,7 @@ function savePlayer(): void {
   } catch {
     // ignore storage errors
   }
-  if (currentAuthUser && currentAuthUser.emailVerified) {
+  if (currentAuthUser && currentAuthUser.emailVerified && cloudSaveLoadedUid === currentAuthUser.uid) {
     if (cloudSaveDebounce !== undefined) window.clearTimeout(cloudSaveDebounce);
     cloudSaveDebounce = window.setTimeout(() => {
       cloudSaveDebounce = undefined;
@@ -1946,9 +1949,23 @@ async function handleGoogleLoginClick(): Promise<void> {
     const user = await signInWithGoogle();
     toast(`ยินดีต้อนรับ ${user.displayName} (${user.email})`);
   } catch (err) {
+    console.error('Google sign-in error:', err);
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
     const msg = err instanceof Error ? err.message : '';
-    if (!msg.includes('popup-closed-by-user') && !msg.includes('cancelled-popup-request')) {
-      toast('ไม่สามารถเข้าสู่ระบบด้วย Gmail ได้ กรุณาลองใหม่');
+    const combined = `${code} ${msg}`;
+    if (combined.includes('popup-closed-by-user') || combined.includes('cancelled-popup-request')) {
+      // User closed popup voluntarily
+    } else if (combined.includes('unauthorized-domain')) {
+      toast('โดเมนนี้ยังไม่อยู่ใน Authorized domains ของ Firebase Auth');
+    } else if (combined.includes('popup-blocked')) {
+      toast('เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาตป๊อปอัปแล้วลองใหม่');
+    } else if (combined.includes('operation-not-allowed')) {
+      toast('ยังไม่ได้เปิดใช้งาน Google Sign-In ใน Firebase Console');
+    } else {
+      toast(`ไม่สามารถเข้าสู่ระบบด้วย Gmail ได้${code ? ` (${code})` : ' กรุณาลองใหม่'}`);
     }
   } finally {
     authBusy = false;
@@ -4308,6 +4325,13 @@ function applyCloudSaveData(cloud: Partial<PlayerState>): void {
 // Subscribe to Firebase Auth (Gmail login + exclusive GM/Dev verification)
 subscribeAuth((user) => {
   currentAuthUser = user;
+  if (!user) {
+    cloudSaveLoadedUid = null;
+    if (cloudSaveDebounce !== undefined) {
+      window.clearTimeout(cloudSaveDebounce);
+      cloudSaveDebounce = undefined;
+    }
+  }
   renderAuthContainers();
   syncOnlineBadges();
 
@@ -4320,8 +4344,11 @@ subscribeAuth((user) => {
   }
 
   if (user && user.emailVerified) {
-    void loadCloudPlayerSave(user.uid)
+    const authUid = user.uid;
+    void loadCloudPlayerSave(authUid)
       .then((cloud) => {
+        if (!currentAuthUser || currentAuthUser.uid !== authUid) return;
+        cloudSaveLoadedUid = authUid;
         if (cloud) {
           applyCloudSaveData(cloud);
           void getAuthIdToken().then((token) => {
